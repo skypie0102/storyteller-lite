@@ -1,8 +1,8 @@
-> Current source: the R0–R4 Whistle rebuild was merged through PR #30. Optional NVIDIA Whisper Turbo work is on `feature/optional-whisper-gpu`; [REBUILD.md](REBUILD.md), [RUNTIME.md](RUNTIME.md) and [HANDOFF.md](HANDOFF.md) define the current behavior and remaining GPU/full-book acceptance. Earlier P0–P2 records below describe the historical implementation.
+> Current source: the R0–R4 Whistle rebuild was merged through PR #30 and the optional NVIDIA Whisper Turbo backend with dark/light appearance through PR #31. The `v0.2.0-beta.1` Windows pre-release carries three unmerged R5 PR slices (#32–#34) for hardware testing; [REBUILD.md](REBUILD.md), [RUNTIME.md](RUNTIME.md) and [HANDOFF.md](HANDOFF.md) define the current behavior and remaining GPU/full-book acceptance. Earlier P0–P2 records below describe the historical implementation.
 
 # Storyteller Lite roadmap
 
-> **Active rebuild:** [REBUILD.md](REBUILD.md) defines the reliability rebuild and English-only Whistle default. The user authorized optional Whisper Turbo NVIDIA support, merged into main with PR #31 together with dark/light appearance. Real-GPU and full-book acceptance remain pending before a rebuilt release. The milestone tables below record the released reconstruction baseline.
+> **Active rebuild:** [REBUILD.md](REBUILD.md) defines the reliability rebuild and English-only Whistle default. The user authorized optional Whisper Turbo NVIDIA support, merged into main with PR #31 together with dark/light appearance. Real-GPU and full-book acceptance remain pending; the `v0.2.0-beta.1` Windows pre-release (2026-10-05) exists for hardware testing and includes the unmerged R5 PR slices #32–#34, but no rebuilt stable release has been published. The milestone tables below record the released reconstruction baseline.
 
 > **Canonical roadmap.** Read `docs/HANDOFF.md` before substantial work. Live Rust + Slint source on `main` is technical truth; this file records current product scope and pending work.
 
