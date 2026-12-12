@@ -1,4 +1,4 @@
-> Current source: the R0–R4 Whistle rebuild was merged through PR #30 and the optional NVIDIA Whisper Turbo backend with dark/light appearance through PR #31. The `v0.2.0-beta.1` Windows pre-release carries three unmerged R5 PR slices (#32–#34) for hardware testing; [REBUILD.md](REBUILD.md), [RUNTIME.md](RUNTIME.md) and [HANDOFF.md](HANDOFF.md) define the current behavior and remaining GPU/full-book acceptance. Earlier P0–P2 records below describe the historical implementation.
+> Current source: the R0–R4 Whistle rebuild was merged through PR #30; the optional NVIDIA Whisper Turbo backend with dark/light appearance through PR #31; bounded Whisper model reuse through PR #32; and contextual word reconciliation with backend-specific input sizes through PR #33. Live Whisper progress remains open as PR #34, and the `v0.2.0-beta.1` Windows pre-release carries #32–#34 for hardware testing. [REBUILD.md](REBUILD.md), [RUNTIME.md](RUNTIME.md) and [HANDOFF.md](HANDOFF.md) define the current behavior and remaining GPU/full-book acceptance. Earlier P0–P2 records below describe the historical implementation.
 
 # Storyteller Lite roadmap
 
