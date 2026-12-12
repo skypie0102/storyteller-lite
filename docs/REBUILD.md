@@ -150,6 +150,8 @@ The final evidence/cleanup changes only docs/screenshots and removes the tempora
 
 ## Next work: R5 long-book hardening and release acceptance
 
+Items 1 and 2 are implemented on still-open, unmerged PRs #32 (`feature/whisper-bounded-batches`) and #33 (`feature/contextual-audio-windows`), together with #34 (`feature/whisper-live-progress`, live owned-audio progress during long Whisper batches). All three passed their temporary checkpoint validation before CI removal and were shipped in the `v0.2.0-beta.1` Windows pre-release (tag and `release/v0.2.0-beta.1` branch at `ba8b806a3ce41f124b35623f12d9421e78006ac1`, published 2026-10-05) cut explicitly for real-hardware testing. `main` does not contain these slices, and the pre-release is not release acceptance. Remaining work:
+
 1. Reduce repeated Whisper model loading with a bounded number of independent files per invocation. Keep every input at or below 30 seconds, one GPU context and bounded temporary PCM. Validate file-to-output pairing, local/global timing, missing outputs, cancellation and rejected CPU fallback using the pinned native CLI. This does not establish a measured speedup or full-book model residency.
 2. Protect speech around difficult chapter/synthetic cuts with context overlap and boundary-word reconciliation. Validate crossing words and repeated phrases without dropping or duplicating narration.
 3. Process representative multi-hour English audiobooks with both backends. Inspect recognition/alignment, resume/cancellation, tail coverage and final EPUB playback; record elapsed time, peak RAM/VRAM and hardware. Real NVIDIA offload/performance is a separate required acceptance check.
