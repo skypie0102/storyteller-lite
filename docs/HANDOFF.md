@@ -1,5 +1,9 @@
 # Agent handoff — Storyteller OneClick Lite recovery
 
+## Authorized beta packaging — 2026-12-13
+
+The user explicitly requested a release for testing and settling R5 acceptance. `release/v0.2.0-beta.2` is based on `main` at `2fba2ed`, which contains the complete merged PR #32–34 stack (#32 bounded model reuse, #33 contextual inputs, #34 live progress). This authorization covers only this Windows x64 prerelease; it does not authorize a stable release. Package versions and the lockfile identify `0.2.0-beta.2`. The release workflow gates publication on strict locked workspace checks, the native release build, native Dark/Light fixture/input checks, package provenance/hashes and packaged paused recovery, and uses `--prerelease --latest=false`. Run [49040349906](https://github.com/skypie0102/storyteller-lite/actions/runs/49040349906) passed the full gate in 13m14s and published the prerelease; the ZIP SHA-256 is `29d4dc0ef322daaf113949776bb1be33fcbfb245f141a9cf504949f99609df7d`. See [beta release notes](releases/v0.2.0-beta.2.md) for the user test plan. Real NVIDIA, full-book and reader acceptance remain open; stable v0.1.0 remains historical.
+
 ## Active rebuild — 2026-10-05 (status reviewed 2026-12-13)
 
 PR #30 merged the validated R0–R4 English-only Whistle rebuild into `main` at `e04853cb26475a6aa94d8b5c658713473f7e3e7a`. The user then authorized optional Whisper implementation on `feature/optional-whisper-gpu`. Keep Whistle as the lightweight default; Whisper Turbo Q5 is an explicit optional NVIDIA CUDA backend. This authorization supersedes the earlier Whistle-only rule. There is no automatic backend fallback or historical archive import. Read [REBUILD.md](REBUILD.md) and [RUNTIME.md](RUNTIME.md) for the contracts and acceptance limits.

@@ -2,7 +2,7 @@
 
 # Storyteller Lite roadmap
 
-> **Active rebuild:** [REBUILD.md](REBUILD.md) defines the reliability rebuild and English-only Whistle default. The user authorized optional Whisper Turbo NVIDIA support, merged into main with PR #31 together with dark/light appearance. Real-GPU and full-book acceptance remain pending; the `v0.2.0-beta.1` Windows pre-release (2026-10-05) exists for hardware testing and carries the R5 PR slices #32–#34 (all merged into `main`), but no rebuilt stable release has been published. The milestone tables below record the released reconstruction baseline.
+> **Active rebuild:** [REBUILD.md](REBUILD.md) defines the reliability rebuild and English-only Whistle default. The user authorized optional Whisper Turbo NVIDIA support, merged into main with PR #31 together with dark/light appearance. Real-GPU and full-book acceptance remain pending; the `v0.2.0-beta.2` Windows pre-release (2026-12-12) carries the R5 PR slices #32–#34 (all merged into `main`) for hardware-testing acceptance, but no rebuilt stable release has been published. The milestone tables below record the released reconstruction baseline.
 
 > **Canonical roadmap.** Read `docs/HANDOFF.md` before substantial work. Live Rust + Slint source on `main` is technical truth; this file records current product scope and pending work.
 
