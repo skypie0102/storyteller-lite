@@ -123,7 +123,7 @@ Use distinct output directories. This helper checks the pinned full bundle/model
 
 ## Contextual input follow-up
 
-The next R5 draft, `feature/contextual-audio-windows`, is stacked on the bounded-reuse draft. It separates recognition limits from application memory bounds:
+The R5 contextual-input slice, `feature/contextual-audio-windows`, is merged on top of the bounded-reuse slice. It separates recognition limits from application memory bounds:
 
 | Backend | Ownership target | Largest ownership after refinement | Largest inference input | Context per side |
 | --- | --- | --- | --- | --- |
