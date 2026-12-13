@@ -52,8 +52,16 @@ pub struct ChunkedTranscriptionConfig {
 
 #[derive(Debug, Clone)]
 pub enum TranscriptionEngine {
-    Parakeet { executable: PathBuf, model: PathBuf },
-    WhisperCuda { executable: PathBuf, model: PathBuf },
+    /// gpu marks the auto-detected NVIDIA run; CPU remains the fallback.
+    Parakeet {
+        executable: PathBuf,
+        model: PathBuf,
+        gpu: bool,
+    },
+    WhisperCuda {
+        executable: PathBuf,
+        model: PathBuf,
+    },
 }
 
 impl TranscriptionEngine {
@@ -65,6 +73,7 @@ impl TranscriptionEngine {
     }
     pub fn label(&self) -> &'static str {
         match self {
+            Self::Parakeet { gpu: true, .. } => "Parakeet TDT / NVIDIA GPU",
             Self::Parakeet { .. } => "Parakeet TDT / native CPU",
             Self::WhisperCuda { .. } => "Whisper Turbo / NVIDIA GPU",
         }
@@ -92,10 +101,16 @@ pub fn transcribe_audiobook_in_chunks(
     cancellation: &CancellationToken,
     observer: &mut dyn FnMut(ChunkedTranscriptionProgress) -> Result<(), String>,
 ) -> Result<ChunkedTranscriptionSummary, String> {
-    if matches!(config.engine, TranscriptionEngine::WhisperCuda { .. }) && config.workers != 1 {
-        return Err("Whisper GPU uses exactly one transcription worker.".into());
-    }
-    if !(1..=storyteller_core::MAX_TRANSCRIPTION_WORKERS).contains(&config.workers) {
+    let workers = match &config.engine {
+        TranscriptionEngine::WhisperCuda { .. } if config.workers != 1 => {
+            return Err("Whisper GPU uses exactly one transcription worker.".into());
+        }
+        // Extra GPU processes would duplicate model VRAM and time-slice one
+        // device, so GPU Parakeet always collapses to a single worker.
+        TranscriptionEngine::Parakeet { gpu: true, .. } => 1,
+        _ => config.workers,
+    };
+    if !(1..=storyteller_core::MAX_TRANSCRIPTION_WORKERS).contains(&workers) {
         return Err(format!(
             "Transcription worker count must be between 1 and {}.",
             storyteller_core::MAX_TRANSCRIPTION_WORKERS
@@ -131,7 +146,7 @@ pub fn transcribe_audiobook_in_chunks(
         backend,
     )?;
 
-    let effective_workers = config.workers.min(chunks.len()).max(1);
+    let effective_workers = workers.min(chunks.len()).max(1);
     let temporary_dir = stage_dir.join("transcription-chunks.tmp");
     if temporary_dir.exists() {
         fs::remove_dir_all(&temporary_dir).map_err(|error| {
@@ -506,7 +521,11 @@ fn transcribe_chunk_batch(
     cancellation: &CancellationToken,
     on_progress: &mut dyn FnMut(usize, u8),
 ) -> Result<Vec<(TranscriptionWindow, Vec<TimedWord>)>, String> {
-    let gpu = matches!(config.engine, TranscriptionEngine::WhisperCuda { .. });
+    let whisper = matches!(config.engine, TranscriptionEngine::WhisperCuda { .. });
+    let parakeet_gpu = matches!(
+        config.engine,
+        TranscriptionEngine::Parakeet { gpu: true, .. }
+    );
     let limit = match config.engine {
         TranscriptionEngine::Parakeet { .. } => PARAKEET_CHUNKS_PER_INVOCATION,
         TranscriptionEngine::WhisperCuda { .. } => WHISPER_CHUNKS_PER_INVOCATION,
@@ -534,12 +553,16 @@ fn transcribe_chunk_batch(
         return Err("Transcription was cancelled.".into());
     }
     let mut command = match &config.engine {
-        TranscriptionEngine::Parakeet { executable, model } => {
+        TranscriptionEngine::Parakeet {
+            executable,
+            model,
+            gpu,
+        } => {
             let wavs = inputs
                 .iter()
                 .map(|(wav, _)| wav.clone())
                 .collect::<Vec<_>>();
-            crate::whisper_runtime::parakeet_command(executable, model, &wavs)
+            crate::whisper_runtime::parakeet_command(executable, model, &wavs, *gpu)
         }
         TranscriptionEngine::WhisperCuda { executable, model } => {
             crate::whisper_runtime::whisper_command(executable, model, &inputs)
@@ -550,10 +573,15 @@ fn transcribe_chunk_batch(
     let output = run_transcription_command(
         &mut command,
         config.engine.label(),
-        gpu,
+        whisper || parakeet_gpu,
+        if whisper {
+            WHISPER_GPU_FAILURE
+        } else {
+            PARAKEET_GPU_FAILURE
+        },
         cancellation,
         &mut |stream, line| {
-            if gpu {
+            if whisper {
                 if let Some(event) = progress.observe(stream, line) {
                     on_progress(windows[event.input_index].owned.index, event.percent);
                 }
@@ -567,9 +595,17 @@ fn transcribe_chunk_batch(
             }
         },
     )?;
-    let result = if gpu {
+    let result = if whisper {
         read_whisper_batch(windows, &inputs, &output)
     } else {
+        if parakeet_gpu {
+            // parakeet-cli shares the ggml diagnostics, so the same proof
+            // applies; without it a silent CPU fallback would go unnoticed.
+            crate::whisper_runtime::require_cuda_offload(
+                &output.stderr,
+                crate::whisper_runtime::PARAKEET_CUDA_FAILURE,
+            )?;
+        }
         let sections = split_parakeet_sections(&output.stderr);
         if sections.len() != windows.len() {
             return Err(format!(
@@ -588,17 +624,21 @@ fn transcribe_chunk_batch(
     };
     for (wav, prefix) in inputs {
         let _ = fs::remove_file(wav);
-        if gpu {
+        if whisper {
             let _ = fs::remove_file(prefix.with_extension("json"));
         }
     }
     result
 }
 
+const WHISPER_GPU_FAILURE: &str = "Whisper GPU initialization failed; CPU fallback was stopped. Check your NVIDIA driver and free VRAM, or select Parakeet for a new book.";
+const PARAKEET_GPU_FAILURE: &str = "Parakeet GPU initialization failed; CPU fallback was stopped. Check your NVIDIA driver and free VRAM, then try again.";
+
 fn run_transcription_command(
     command: &mut Command,
     label: &str,
     gpu: bool,
+    gpu_failure: &'static str,
     cancellation: &CancellationToken,
     on_line: &mut dyn FnMut(CommandStream, &str),
 ) -> Result<CommandOutput, String> {
@@ -616,7 +656,7 @@ fn run_transcription_command(
         }
     });
     if gpu_failed {
-        return Err("Whisper GPU initialization failed; CPU fallback was stopped. Check your NVIDIA driver and free VRAM, or select Parakeet for a new book.".into());
+        return Err(gpu_failure.to_string());
     }
     match result {
         Ok(output) if output.success => Ok(output),
@@ -634,7 +674,10 @@ fn read_whisper_batch(
     if windows.is_empty() || windows.len() != inputs.len() {
         return Err("Whisper batch inputs and outputs do not match.".into());
     }
-    crate::whisper_runtime::require_cuda_offload(&output.stderr)?;
+    crate::whisper_runtime::require_cuda_offload(
+        &output.stderr,
+        crate::whisper_runtime::WHISPER_CUDA_FAILURE,
+    )?;
     // The CLI can exit successfully after skipping an unreadable input or
     // failing to open an output. Require every paired JSON before completing
     // any chunk from this batch, rather than trusting the process exit code.
@@ -1213,6 +1256,7 @@ mod tests {
                     &mut command,
                     "Whisper",
                     true,
+                    WHISPER_GPU_FAILURE,
                     &worker_token,
                     &mut |stream, line| {
                         if let Some(event) = tracker.observe(stream, line) {
@@ -1307,6 +1351,7 @@ mod tests {
             &mut command,
             "Whisper",
             true,
+            WHISPER_GPU_FAILURE,
             &CancellationToken::default(),
             &mut |_, _| {},
         )

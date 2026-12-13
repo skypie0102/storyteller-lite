@@ -780,6 +780,9 @@ impl AnalyzeRuntime {
                     model: runtime.parakeet_model.ok_or(
                         "Parakeet model is missing. Open Settings and download dependencies.",
                     )?,
+                    // Auto GPU when available: the same eligibility rule as
+                    // the Whisper backend, decided once per Analyze run.
+                    gpu: runtime.whisper.nvidia_gpu_ready(),
                 }
             }
             storyteller_core::TranscriptionBackend::WhisperCuda => {
@@ -870,7 +873,14 @@ fn pipeline_environment(job: &Job) -> PipelineEnvironment {
     let transcription_backend = if job.settings.transcription_backend
         == storyteller_core::TranscriptionBackend::Parakeet
     {
-        format!("storyteller:chunked-parakeet-v1-english-context-words|{ffmpeg_identity}|{parakeet_identity}")
+        // The device marker keeps CPU and GPU runs on separate cache entries;
+        // both decode the same model but their progress and diagnostics differ.
+        let device = if crate::whisper_runtime::nvidia_gpu_ready() {
+            "gpu"
+        } else {
+            "cpu"
+        };
+        format!("storyteller:chunked-parakeet-{device}-v1-english-context-words|{ffmpeg_identity}|{parakeet_identity}")
     } else {
         // The exact bundle and model are verified before Analyze. Never reuse Parakeet output.
         format!(

@@ -13,15 +13,7 @@ fn main() -> Result<(), String> {
     let source = PathBuf::from(&args[0]);
     let output = PathBuf::from(&args[1]);
     fs::create_dir_all(&output).map_err(|error| error.to_string())?;
-    let mut config = ChunkedTranscriptionConfig {
-        ffmpeg: PathBuf::from(&args[2]),
-        engine: TranscriptionEngine::Parakeet {
-            executable: PathBuf::from(&args[3]),
-            model: PathBuf::from(&args[4]),
-        },
-        workers: 1,
-    };
-    env::set_var("STORYTELLER_FFMPEG", &config.ffmpeg);
+    env::set_var("STORYTELLER_FFMPEG", &args[2]);
     env::set_var("STORYTELLER_PARAKEET", &args[3]);
     env::set_var("STORYTELLER_PARAKEET_MODEL", &args[4]);
     let runtime = detect_runtime();
@@ -31,6 +23,16 @@ fn main() -> Result<(), String> {
             runtime.summary()
         ));
     }
+    let mut config = ChunkedTranscriptionConfig {
+        ffmpeg: PathBuf::from(&args[2]),
+        // Same auto-GPU rule as the desktop pipeline.
+        engine: TranscriptionEngine::Parakeet {
+            executable: PathBuf::from(&args[3]),
+            model: PathBuf::from(&args[4]),
+            gpu: runtime.whisper.nvidia_gpu_ready(),
+        },
+        workers: 1,
+    };
     eprintln!("{}", runtime.workers.description());
     config.workers = match args.get(5).map(|value| value.to_string_lossy()) {
         None => runtime.workers.recommended_workers,

@@ -144,12 +144,16 @@ pub struct WhisperRuntimeStatus {
 }
 
 impl WhisperRuntimeStatus {
+    /// Both GPU engines share one eligibility rule: an NVIDIA device with at
+    /// least MIN_WHISPER_FREE_VRAM_MIB free. Parakeet borrows it for its
+    /// "auto GPU when available" mode.
+    pub fn nvidia_gpu_ready(&self) -> bool {
+        self.gpu
+            .as_ref()
+            .is_some_and(|gpu| gpu.free_vram_mib >= MIN_WHISPER_FREE_VRAM_MIB)
+    }
     pub fn hardware_ready(&self) -> bool {
-        cfg!(all(windows, target_arch = "x86_64"))
-            && self
-                .gpu
-                .as_ref()
-                .is_some_and(|gpu| gpu.free_vram_mib >= MIN_WHISPER_FREE_VRAM_MIB)
+        cfg!(all(windows, target_arch = "x86_64")) && self.nvidia_gpu_ready()
     }
     pub fn ready(&self) -> bool {
         self.hardware_ready() && self.cli.is_some() && self.model.is_some()
@@ -210,6 +214,12 @@ pub(crate) fn detect_whisper_runtime() -> WhisperRuntimeStatus {
         gpu,
         gpu_text,
     }
+}
+
+/// Live probe for contexts that hold no WhisperRuntimeStatus, such as the
+/// pipeline environment slug. Mirrors WhisperRuntimeStatus::nvidia_gpu_ready.
+pub(crate) fn nvidia_gpu_ready() -> bool {
+    detect_nvidia_gpu().is_some_and(|gpu| gpu.free_vram_mib >= MIN_WHISPER_FREE_VRAM_MIB)
 }
 
 fn detect_nvidia_gpu() -> Option<NvidiaGpu> {
@@ -419,15 +429,25 @@ pub(crate) fn whisper_command(
     command
 }
 
-/// Parakeet replaces the Whistle CPU backend. It runs from the same pinned
-/// bundle with --no-gpu. A single --output-file would overwrite across inputs,
-/// so timings are read from the token sections parakeet-cli prints to stderr.
-pub(crate) fn parakeet_command(executable: &Path, model: &Path, inputs: &[PathBuf]) -> Command {
+/// Parakeet replaces the Whistle CPU backend and runs from the same pinned
+/// bundle. parakeet-cli defaults to GPU, so --no-gpu marks CPU runs only; an
+/// eligible GPU selects CUDA device 0 exactly like the whisper adapter. A
+/// single --output-file would overwrite across inputs, so timings are read
+/// from the token sections parakeet-cli prints to stderr.
+pub(crate) fn parakeet_command(
+    executable: &Path,
+    model: &Path,
+    inputs: &[PathBuf],
+    gpu: bool,
+) -> Command {
     let mut command = Command::new(executable);
-    command
-        .arg("--model")
-        .arg(model)
-        .args(["--threads", "2", "--no-gpu"]);
+    command.arg("--model").arg(model);
+    if gpu {
+        command.args(["--device", "0", "--threads", "2"]);
+        command.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+    } else {
+        command.args(["--threads", "2", "--no-gpu"]);
+    }
     for audio in inputs {
         command.arg("--file").arg(audio);
     }
@@ -447,8 +467,12 @@ pub(crate) fn cuda_initialization_failed(line: &str) -> bool {
         })
 }
 
+pub(crate) const WHISPER_CUDA_FAILURE: &str = "Whisper could not confirm CUDA offload. Check your NVIDIA driver and free VRAM, or select Parakeet for a new book. The saved backend has not been changed.";
+pub(crate) const PARAKEET_CUDA_FAILURE: &str = "Parakeet could not confirm CUDA offload. Check your NVIDIA driver and free VRAM, then try again.";
+
 // Callers supply stderr alone. Spoken words cannot prove or disprove offload.
-pub(crate) fn require_cuda_offload(stderr: &str) -> Result<(), String> {
+// Both engines share the ggml diagnostics below; only the failure text differs.
+pub(crate) fn require_cuda_offload(stderr: &str, failure: &str) -> Result<(), String> {
     let device = stderr.lines().find_map(|line| {
         let device = line
             .strip_prefix("whisper_backend_init_gpu: using ")?
@@ -474,7 +498,7 @@ pub(crate) fn require_cuda_offload(stderr: &str) -> Result<(), String> {
         })
     });
     if !weights_on_cuda || stderr.lines().any(cuda_initialization_failed) {
-        return Err("Whisper could not confirm CUDA offload. Check your NVIDIA driver and free VRAM, or select Parakeet for a new book. The saved backend has not been changed.".into());
+        return Err(failure.to_string());
     }
     Ok(())
 }
@@ -496,7 +520,7 @@ mod tests {
     #[test]
     fn gpu_requested_or_compiled_is_not_offload_proof() {
         let gpu = "whisper_backend_init_gpu: using CUDA0 backend\nwhisper_model_load: CUDA0 total size = 580.00 MB\n";
-        require_cuda_offload(gpu).unwrap();
+        require_cuda_offload(gpu, WHISPER_CUDA_FAILURE).unwrap();
         for log in [
             "use gpu = 1",
             "CUDA = 1",
@@ -504,15 +528,17 @@ mod tests {
             "whisper_backend_init_gpu: using CUDA0 backend",
             "whisper_backend_init_gpu: no GPU found",
         ] {
-            assert!(require_cuda_offload(log).is_err());
+            assert!(require_cuda_offload(log, WHISPER_CUDA_FAILURE).is_err());
         }
-        assert!(require_cuda_offload(&format!(
-            "{gpu}whisper_backend_init_gpu: failed to initialize CUDA0 backend"
-        ))
+        assert!(require_cuda_offload(
+            &format!("{gpu}whisper_backend_init_gpu: failed to initialize CUDA0 backend"),
+            WHISPER_CUDA_FAILURE
+        )
         .is_err());
-        require_cuda_offload(&format!(
-            "{gpu}The story said no GPU found and failed to initialize.\n"
-        ))
+        require_cuda_offload(
+            &format!("{gpu}The story said no GPU found and failed to initialize.\n"),
+            WHISPER_CUDA_FAILURE,
+        )
         .unwrap();
         for weights in [
             "whisper_model_load: CUDA1 total size = 580.00 MB",
@@ -520,9 +546,10 @@ mod tests {
             "whisper_model_load: CUDA0 total size = NaN MB",
             "[00:01] whisper_model_load: CUDA0 total size = 580.00 MB",
         ] {
-            assert!(require_cuda_offload(&format!(
-                "whisper_backend_init_gpu: using CUDA0 backend\n{weights}"
-            ))
+            assert!(require_cuda_offload(
+                &format!("whisper_backend_init_gpu: using CUDA0 backend\n{weights}"),
+                WHISPER_CUDA_FAILURE
+            )
             .is_err());
         }
     }
@@ -552,11 +579,12 @@ mod tests {
         assert!(!verified_bundle(Path::new("missing/whisper-cli.exe")));
     }
     #[test]
-    fn parakeet_command_runs_on_cpu_and_lists_every_input() {
+    fn parakeet_command_selects_device_and_lists_every_input() {
         let command = parakeet_command(
             Path::new("parakeet-cli.exe"),
             Path::new("C:/O'Brien/model.bin"),
             &["first audio.wav".into(), "second audio.wav".into()],
+            false,
         );
         let args = command
             .get_args()
@@ -567,11 +595,23 @@ mod tests {
             .any(|v| v == ["--model", "C:/O'Brien/model.bin"]));
         assert!(args.windows(2).any(|v| v == ["--threads", "2"]));
         assert!(args.iter().any(|v| v == "--no-gpu"));
+        assert!(!args.iter().any(|v| v == "--device"));
         assert!(args.iter().any(|v| v == "--print-segments"));
         assert_eq!(args.iter().filter(|v| *v == "--file").count(), 2);
         assert!(args.iter().any(|v| v == "first audio.wav"));
         assert!(args.iter().any(|v| v == "second audio.wav"));
         assert!(!args.iter().any(|v| v == "--output-file"));
+        let gpu_args = parakeet_command(
+            Path::new("parakeet-cli.exe"),
+            Path::new("model.bin"),
+            &["first audio.wav".into()],
+            true,
+        )
+        .get_args()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+        assert!(gpu_args.windows(2).any(|v| v == ["--device", "0"]));
+        assert!(!gpu_args.iter().any(|v| v == "--no-gpu"));
         assert!(!parakeet_cli_in_pinned_bundle(Path::new(
             "missing/parakeet-cli.exe"
         )));

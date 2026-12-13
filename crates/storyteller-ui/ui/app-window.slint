@@ -508,7 +508,7 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 16px;
                                 Label { text: "Transcription"; vertical-alignment: center; }
-                                ComboBox { model: ["Parakeet · CPU", "Whisper Turbo · NVIDIA GPU"]; current-index: root.transcription-backend-selection; selected(value) => { root.transcription-backend-selection = self.current-index; } }
+                                ComboBox { model: ["Parakeet · CPU/GPU", "Whisper Turbo · NVIDIA GPU"]; current-index: root.transcription-backend-selection; selected(value) => { root.transcription-backend-selection = self.current-index; } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
                             HorizontalLayout {
@@ -537,7 +537,7 @@ export component AppWindow inherits Window {
                             Hint { text: "Opus at 64K keeps spoken audio compact. AAC offers broader reader compatibility. Copy keeps the source encoding."; }
                             Hint { text: "Smart review handles clear silence and edge narration automatically. Review all asks you about every unmatched segment."; }
                             Hint { text: root.transcription-backend-selection == 0 ? root.worker-recommendation-text : root.gpu-status-text; }
-                            Hint { text: root.transcription-backend-selection == 0 ? "Automatic applies when you add a book. More workers may not be faster. Parakeet is the lightweight default." : "Whisper uses 1 GPU worker to keep VRAM use bounded. The selected engine is saved with each book."; }
+                            Hint { text: root.transcription-backend-selection == 0 ? "Automatic applies when you add a book. More workers may not be faster. Parakeet is the lightweight default and uses 1 GPU worker when a compatible NVIDIA GPU is ready." : "Whisper uses 1 GPU worker to keep VRAM use bounded. The selected engine is saved with each book."; }
                         }
                     }
                     Card {
@@ -548,7 +548,7 @@ export component AppWindow inherits Window {
                                 Label { text: "Local setup"; font-size: 18px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
                                 Label { text: root.runtime-ready ? "Ready" : root.runtime-busy ? "Working…" : "Setup needed"; color: root.runtime-ready ? Colors.accent : Colors.warning; vertical-alignment: center; }
                             }
-                            Hint { text: root.transcription-backend-selection == 0 ? "Parakeet transcribes English on your CPU. Download these tools once, then process books offline." : "Optional Whisper Turbo transcribes English on NVIDIA GPUs. Its engine, cuBLAS runtime and model download total about 1.3 GB; allow 3 GB disk space. Download once, then work offline."; }
+                            Hint { text: root.transcription-backend-selection == 0 ? "Parakeet transcribes English locally — CPU workers by default, or 1 NVIDIA GPU worker when one is ready. Download these tools once, then process books offline." : "Optional Whisper Turbo transcribes English on NVIDIA GPUs. Its engine, cuBLAS runtime and model download total about 1.3 GB; allow 3 GB disk space. Download once, then work offline."; }
                             HorizontalLayout {
                                 spacing: 10px;
                                 Action { text: "Check setup"; enabled: !root.runtime-busy; clicked => { root.runtime-refresh-requested = true; } }
@@ -556,7 +556,7 @@ export component AppWindow inherits Window {
                                 Rectangle { horizontal-stretch: 1; }
                             }
                             DependencyRow { heading: "FFmpeg · audio conversion"; detail: root.runtime-ffmpeg-text; }
-                            DependencyRow { heading: root.transcription-backend-selection == 0 ? "Parakeet · native CPU engine" : "Whisper · native CUDA engine"; detail: root.runtime-transcription-text; }
+                            DependencyRow { heading: root.transcription-backend-selection == 0 ? "Parakeet · native engine" : "Whisper · native CUDA engine"; detail: root.runtime-transcription-text; }
                             DependencyRow { heading: root.transcription-backend-selection == 0 ? "Parakeet TDT 0.6B Q8 model · 669 MB · English" : "Whisper Turbo Q5 model · 574 MB · English transcription"; detail: root.runtime-model-text; }
                             Hint { text: root.runtime-install-status-text != "" ? root.runtime-install-status-text : root.runtime-summary-text; }
                             Hint { text: "Downloads are verified and stored in your application data folder. Audio stays on this device."; }

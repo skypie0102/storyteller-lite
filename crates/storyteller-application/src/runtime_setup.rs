@@ -49,7 +49,11 @@ impl RuntimeStatus {
             missing.push("Parakeet model");
         }
         if missing.is_empty() {
-            "Ready — Parakeet on CPU".into()
+            if self.whisper.nvidia_gpu_ready() {
+                "Ready — Parakeet on NVIDIA GPU · 1 worker".into()
+            } else {
+                "Ready — Parakeet on CPU".into()
+            }
         } else {
             format!("Missing: {}", missing.join(", "))
         }
@@ -356,6 +360,27 @@ mod tests {
         assert_eq!(
             runtime.summary(),
             "Missing: Parakeet engine, Parakeet model"
+        );
+    }
+
+    #[test]
+    fn parakeet_summary_reports_gpu_when_one_is_ready() {
+        let runtime = RuntimeStatus {
+            ffmpeg: Some("ffmpeg.exe".into()),
+            parakeet_cli: Some("parakeet-cli.exe".into()),
+            parakeet_model: Some("model.bin".into()),
+            whisper: crate::WhisperRuntimeStatus {
+                gpu: Some(crate::NvidiaGpu {
+                    name: "Test GPU".into(),
+                    free_vram_mib: 8192,
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            runtime.summary(),
+            "Ready — Parakeet on NVIDIA GPU · 1 worker"
         );
     }
 }

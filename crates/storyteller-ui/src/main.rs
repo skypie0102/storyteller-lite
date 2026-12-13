@@ -149,9 +149,9 @@ fn main() -> Result<(), slint::PlatformError> {
                         ui.get_codec_text().as_str(),
                         ui.get_bitrate_text().as_str(),
                     )?,
-                    transcription_workers: if backend == TranscriptionBackend::WhisperCuda { 1 } else { app.borrow().snapshot().runtime.status.as_ref()
-                        .ok_or("Wait for the local setup and system scan to finish.")?
-                        .workers.resolve_selection(ui.get_transcription_worker_selection())? },
+                    transcription_workers: if backend == TranscriptionBackend::WhisperCuda { 1 } else { let runtime = app.borrow(); let status = runtime.snapshot().runtime.status.as_ref()
+                        .ok_or("Wait for the local setup and system scan to finish.")?;
+                        if backend == TranscriptionBackend::Parakeet && status.whisper.nvidia_gpu_ready() { 1 } else { status.workers.resolve_selection(ui.get_transcription_worker_selection())? } },
                     audio_review_policy: parse_audio_review_policy(
                         ui.get_unmatched_audio_policy_text().as_str(),
                     )?,
@@ -539,7 +539,7 @@ fn build_queue_rows(queue: &JobQueue) -> Vec<QueueRow> {
             detail: format!(
                 "{} · {} worker{}",
                 match job.settings.transcription_backend {
-                    TranscriptionBackend::Parakeet => "Parakeet · CPU",
+                    TranscriptionBackend::Parakeet => "Parakeet · CPU/GPU",
                     TranscriptionBackend::WhisperCuda => "Whisper Turbo · NVIDIA GPU",
                 },
                 job.settings.transcription_workers,
