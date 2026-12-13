@@ -1,4 +1,4 @@
-//! Runs the same chunked Whistle adapter used by the desktop pipeline.
+//! Runs the same chunked Parakeet adapter used by the desktop pipeline.
 use std::{env, fs, path::PathBuf};
 use storyteller_application::{
     detect_runtime, transcribe_audiobook_in_chunks, ChunkedTranscriptionConfig, TranscriptionEngine,
@@ -8,22 +8,22 @@ use storyteller_core::CancellationToken;
 fn main() -> Result<(), String> {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     if !(5..=6).contains(&args.len()) {
-        return Err("Usage: transcribe_whistle AUDIO OUTPUT_DIRECTORY FFMPEG NEEDLE WHISTLE_MODEL [WORKERS|auto]".into());
+        return Err("Usage: transcribe_parakeet AUDIO OUTPUT_DIRECTORY FFMPEG PARAKEET_CLI PARAKEET_MODEL [WORKERS|auto]".into());
     }
     let source = PathBuf::from(&args[0]);
     let output = PathBuf::from(&args[1]);
     fs::create_dir_all(&output).map_err(|error| error.to_string())?;
     let mut config = ChunkedTranscriptionConfig {
         ffmpeg: PathBuf::from(&args[2]),
-        engine: TranscriptionEngine::Whistle {
+        engine: TranscriptionEngine::Parakeet {
             executable: PathBuf::from(&args[3]),
             model: PathBuf::from(&args[4]),
         },
         workers: 1,
     };
     env::set_var("STORYTELLER_FFMPEG", &config.ffmpeg);
-    env::set_var("STORYTELLER_WHISTLE", &args[3]);
-    env::set_var("STORYTELLER_WHISTLE_MODEL", &args[4]);
+    env::set_var("STORYTELLER_PARAKEET", &args[3]);
+    env::set_var("STORYTELLER_PARAKEET_MODEL", &args[4]);
     let runtime = detect_runtime();
     if !runtime.ready() {
         return Err(format!(

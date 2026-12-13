@@ -1,8 +1,8 @@
-> Current source: the R0–R4 Whistle rebuild was merged through PR #30; the optional NVIDIA Whisper Turbo backend with dark/light appearance through PR #31; bounded Whisper model reuse through PR #32; contextual word reconciliation with backend-specific input sizes through PR #33; and live Whisper progress with per-part activity through PR #34. The `v0.2.0-beta.1` Windows pre-release carries #32–#34 for hardware testing. [REBUILD.md](REBUILD.md), [RUNTIME.md](RUNTIME.md) and [HANDOFF.md](HANDOFF.md) define the current behavior and remaining GPU/full-book acceptance. Earlier P0–P2 records below describe the historical implementation.
+> Current source: the R0–R4 Whistle rebuild was merged through PR #30; the optional NVIDIA Whisper Turbo backend with dark/light appearance through PR #31; bounded Whisper model reuse through PR #32; contextual word reconciliation with backend-specific input sizes through PR #33; and live Whisper progress with per-part activity through PR #34. The `v0.2.0-beta.1` Windows pre-release carries #32–#34 for hardware testing. After `v0.2.0-beta.2` user testing, the Whistle CPU default was replaced by Parakeet TDT 0.6B v3 (Q8), dependency downloads moved to `curl.exe`, and the CUDA bundle gained the cuBLAS DLLs the official archive omits. [REBUILD.md](REBUILD.md), [RUNTIME.md](RUNTIME.md) and [HANDOFF.md](HANDOFF.md) define the current behavior and remaining GPU/full-book acceptance. Earlier P0–P2 records below describe the historical implementation.
 
 # Storyteller Lite roadmap
 
-> **Active rebuild:** [REBUILD.md](REBUILD.md) defines the reliability rebuild and English-only Whistle default. The user authorized optional Whisper Turbo NVIDIA support, merged into main with PR #31 together with dark/light appearance. Real-GPU and full-book acceptance remain pending; the `v0.2.0-beta.2` Windows pre-release (2026-12-12) carries the R5 PR slices #32–#34 (all merged into `main`) for hardware-testing acceptance, but no rebuilt stable release has been published. The milestone tables below record the released reconstruction baseline.
+> **Active rebuild:** [REBUILD.md](REBUILD.md) defines the reliability rebuild and the English-only transcription default (Parakeet TDT 0.6B v3 on CPU, replacing Whistle after `v0.2.0-beta.2`). The user authorized optional Whisper Turbo NVIDIA support, merged into main with PR #31 together with dark/light appearance. Real-GPU and full-book acceptance remain pending; the `v0.2.0-beta.2` Windows pre-release (2026-12-12) carries the R5 PR slices #32–#34 (all merged into `main`) for hardware-testing acceptance, but no rebuilt stable release has been published. The milestone tables below record the released reconstruction baseline.
 
 > **Canonical roadmap.** Read `docs/HANDOFF.md` before substantial work. Live Rust + Slint source on `main` is technical truth; this file records current product scope and pending work.
 
@@ -12,7 +12,7 @@ Storyteller Lite is the Rust + Slint successor to Storyteller OneClick. The lega
 
 - Queue-first workflow with one foreground book pipeline at a time.
 - Fixed seven-stage flow: Prepare → Analyze → Align → Review Audio → Encode → Build EPUB → Validate.
-- Analyze may internally run bounded Whistle chunks concurrently.
+- Analyze may internally run bounded Parakeet chunks concurrently.
 - Failed books remain Failed/retryable and the queue continues unless explicitly paused.
 - Long-running work never runs on the Slint UI thread.
 - Exactly one weighted overall progress bar, backed only by real structured measurements.

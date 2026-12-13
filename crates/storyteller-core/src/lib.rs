@@ -13,6 +13,7 @@ mod epub_overlay;
 mod epub_validate;
 mod job;
 mod job_recovery;
+mod parakeet;
 mod progress;
 mod publication;
 mod queue;
@@ -33,7 +34,6 @@ mod stage_artifacts;
 mod transcript;
 mod whisper;
 mod whisper_progress;
-mod whistle;
 mod worker;
 mod workspace;
 
@@ -58,7 +58,7 @@ pub use command::{run_cancellable_command, CommandOutput, CommandRunError, Comma
 pub use contextual_transcript::{
     contextual_transcription_windows, merge_contextual_word_transcripts,
     plan_transcription_chunks_for_backend, validate_chunk_plan_for_backend, TimedWord,
-    TranscriptionChunkPolicy, TranscriptionWindow, MAX_OWNED_WHISTLE_CHUNK_MS,
+    TranscriptionChunkPolicy, TranscriptionWindow, MAX_OWNED_PARAKEET_CHUNK_MS,
     MAX_TRANSCRIPTION_CONTEXT_MS,
 };
 pub use epub_build::{build_readaloud_epub, EpubBuildSummary};
@@ -116,9 +116,9 @@ pub use worker::{
 };
 pub use workspace::JobWorkspace;
 
+pub use parakeet::{
+    parse_parakeet_transcript, parse_parakeet_words, split_parakeet_sections,
+    validate_parakeet_language, PARAKEET_LANGUAGE, PARAKEET_MAX_CHUNK_MS,
+};
 pub use whisper::{parse_whisper_transcript, parse_whisper_words};
 pub use whisper_progress::{WhisperNativeProgress, WhisperProgressTracker};
-pub use whistle::{
-    parse_whistle_transcript, parse_whistle_words, validate_whistle_language, WHISTLE_LANGUAGE,
-    WHISTLE_MAX_CHUNK_MS,
-};

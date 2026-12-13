@@ -1,19 +1,17 @@
-use crate::persistent_app_root;
+use crate::{
+    persistent_app_root,
+    whisper_runtime::{
+        install_cuda_bundle, parakeet_cli_in_pinned_bundle, PARAKEET_MODEL_FILE,
+        PARAKEET_MODEL_REVISION, PARAKEET_MODEL_SHA256,
+    },
+};
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-use storyteller_core::{fingerprint_source_file, CancellationToken, WHISTLE_LANGUAGE};
+use storyteller_core::{fingerprint_source_file, CancellationToken};
 
-pub const WHISTLE_MODEL_REVISION: &str = "d3ea19e0fe4f99fa7dfb9afa63070b1c6eacaff1";
-pub const WHISTLE_ENGINE_REVISION: &str = "f84005f8992caf37f17b0d64a4b5b31a84ce0d2a";
-pub const WHISTLE_MODEL_SHA256: &str =
-    "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb";
-pub const WHISTLE_WINDOWS_SHA256: &str =
-    "c70ca998f6c542c862c06c22352046e303ef5c769384069ee25cef9f4667e4cf";
-pub const WHISTLE_LINUX_SHA256: &str =
-    "b197ceaef3b300a0b14c3a4fde92305527e43f9256c53d2a53d2a2fe8fe69678";
 const FFMPEG_URL: &str = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.1/ffmpeg-9.0.1-essentials_build.zip";
 const FFMPEG_SHA256: &str = "fec81ae03971d9dd4be3ebe02e263bd2ec1d789483f931bdba5f5715e65da2e9";
 
@@ -22,19 +20,19 @@ pub struct RuntimeStatus {
     pub whisper: crate::WhisperRuntimeStatus,
     pub workers: crate::WorkerRecommendation,
     pub ffmpeg: Option<PathBuf>,
-    pub whistle_cli: Option<PathBuf>,
-    pub whistle_model: Option<PathBuf>,
+    pub parakeet_cli: Option<PathBuf>,
+    pub parakeet_model: Option<PathBuf>,
 }
 
 impl RuntimeStatus {
     pub fn ready(&self) -> bool {
-        self.ffmpeg.is_some() && self.whistle_cli.is_some() && self.whistle_model.is_some()
+        self.ffmpeg.is_some() && self.parakeet_cli.is_some() && self.parakeet_model.is_some()
     }
 
     pub fn ready_for(&self, backend: storyteller_core::TranscriptionBackend) -> bool {
         self.ffmpeg.is_some()
             && match backend {
-                storyteller_core::TranscriptionBackend::Whistle => self.ready(),
+                storyteller_core::TranscriptionBackend::Parakeet => self.ready(),
                 storyteller_core::TranscriptionBackend::WhisperCuda => self.whisper.ready(),
             }
     }
@@ -44,14 +42,14 @@ impl RuntimeStatus {
         if self.ffmpeg.is_none() {
             missing.push("FFmpeg");
         }
-        if self.whistle_cli.is_none() {
-            missing.push("Whistle engine");
+        if self.parakeet_cli.is_none() {
+            missing.push("Parakeet engine");
         }
-        if self.whistle_model.is_none() {
-            missing.push("Whistle model");
+        if self.parakeet_model.is_none() {
+            missing.push("Parakeet model");
         }
         if missing.is_empty() {
-            "Ready — Whistle on CPU".into()
+            "Ready — Parakeet on CPU".into()
         } else {
             format!("Missing: {}", missing.join(", "))
         }
@@ -59,7 +57,7 @@ impl RuntimeStatus {
 
     pub fn summary_for(&self, backend: storyteller_core::TranscriptionBackend) -> String {
         match backend {
-            storyteller_core::TranscriptionBackend::Whistle => self.summary(),
+            storyteller_core::TranscriptionBackend::Parakeet => self.summary(),
             storyteller_core::TranscriptionBackend::WhisperCuda if self.ffmpeg.is_none() => {
                 format!("Missing: FFmpeg. {}", self.whisper.summary())
             }
@@ -71,10 +69,10 @@ impl RuntimeStatus {
         dependency_text(self.ffmpeg.as_deref())
     }
     pub fn transcription_text(&self) -> String {
-        dependency_text(self.whistle_cli.as_deref())
+        dependency_text(self.parakeet_cli.as_deref())
     }
     pub fn model_text(&self) -> String {
-        dependency_text(self.whistle_model.as_deref())
+        dependency_text(self.parakeet_model.as_deref())
     }
 }
 
@@ -82,32 +80,32 @@ pub fn detect_runtime() -> RuntimeStatus {
     let ffmpeg = executable_candidates("STORYTELLER_FFMPEG", "ffmpeg")
         .into_iter()
         .find(|path| probe_ffmpeg(path));
-    let expected_engine = if cfg!(windows) {
-        WHISTLE_WINDOWS_SHA256
-    } else {
-        WHISTLE_LINUX_SHA256
-    };
-    let whistle_cli = executable_candidates("STORYTELLER_WHISTLE", "needle")
+    // Parakeet runs from the pinned engine bundle, never a stray executable.
+    let mut engines = Vec::new();
+    if let Some(path) = nonempty_env_path("STORYTELLER_PARAKEET") {
+        engines.push(path);
+    }
+    for root in persistent_app_root().into_iter().chain(executable_dir()) {
+        engines.push(root.join("tools/whisper-cuda/parakeet-cli.exe"));
+    }
+    let parakeet_cli = engines
         .into_iter()
-        .find(|path| verified_file(path, expected_engine));
+        .find(|path| parakeet_cli_in_pinned_bundle(path));
     let mut models = Vec::new();
-    if let Some(path) = nonempty_env_path("STORYTELLER_WHISTLE_MODEL") {
+    if let Some(path) = nonempty_env_path("STORYTELLER_PARAKEET_MODEL") {
         models.push(path);
     }
-    if let Some(root) = persistent_app_root() {
-        models.push(root.join("models/whistle.cact"));
-    }
-    if let Some(root) = executable_dir() {
-        models.push(root.join("models/whistle.cact"));
+    for root in persistent_app_root().into_iter().chain(executable_dir()) {
+        models.push(root.join("models").join(PARAKEET_MODEL_FILE));
     }
     RuntimeStatus {
         whisper: crate::whisper_runtime::detect_whisper_runtime(),
         workers: crate::worker_recommendation::detect_worker_recommendation(),
         ffmpeg,
-        whistle_cli,
-        whistle_model: models
+        parakeet_cli,
+        parakeet_model: models
             .into_iter()
-            .find(|path| verified_file(path, WHISTLE_MODEL_SHA256)),
+            .find(|path| verified_file(path, PARAKEET_MODEL_SHA256)),
     }
 }
 
@@ -115,8 +113,11 @@ pub fn configure_runtime_environment() -> RuntimeStatus {
     let runtime = detect_runtime();
     for (name, path) in [
         ("STORYTELLER_FFMPEG", runtime.ffmpeg.as_ref()),
-        ("STORYTELLER_WHISTLE", runtime.whistle_cli.as_ref()),
-        ("STORYTELLER_WHISTLE_MODEL", runtime.whistle_model.as_ref()),
+        ("STORYTELLER_PARAKEET", runtime.parakeet_cli.as_ref()),
+        (
+            "STORYTELLER_PARAKEET_MODEL",
+            runtime.parakeet_model.as_ref(),
+        ),
         ("STORYTELLER_WHISPER", runtime.whisper.cli.as_ref()),
         ("STORYTELLER_WHISPER_MODEL", runtime.whisper.model.as_ref()),
     ] {
@@ -127,47 +128,26 @@ pub fn configure_runtime_environment() -> RuntimeStatus {
     runtime
 }
 
-/// A native, isolated Whistle invocation, without a Python interpreter.
-pub(crate) fn whistle_command(executable: &Path, model: &Path, audio: &Path) -> Command {
-    let mut command = Command::new(executable);
-    command
-        .arg("--model")
-        .arg(model)
-        .arg("--audio")
-        .arg(audio)
-        .arg("--audio-word-timestamps")
-        .arg("--audio-language")
-        .arg(WHISTLE_LANGUAGE);
-    command
-        .env("NEEDLE_TELEMETRY", "0")
-        .env("DO_NOT_TRACK", "1");
-    command
-}
-
 pub fn install_missing_dependencies(
     runtime: &RuntimeStatus,
     mut progress: impl FnMut(String),
 ) -> Result<(), String> {
     install_ffmpeg_if_missing(runtime, &mut progress)?;
     let root = persistent_app_root().ok_or("Windows LOCALAPPDATA is unavailable.")?;
-    fs::create_dir_all(root.join("tools/whistle"))
+    fs::create_dir_all(root.join("tools"))
         .map_err(|error| format!("Could not create runtime folder: {error}"))?;
-    if runtime.whistle_cli.is_none() {
-        progress("Downloading and verifying the native Whistle engine…".into());
-        let url = format!("https://huggingface.co/Cactus-Compute/needle3/resolve/{WHISTLE_ENGINE_REVISION}/windows-x86_64/needle.exe");
-        download_verified(
-            &url,
-            &root.join("tools/whistle/needle.exe"),
-            WHISTLE_WINDOWS_SHA256,
-        )?;
+    fs::create_dir_all(root.join("models"))
+        .map_err(|error| format!("Could not create model folder: {error}"))?;
+    if runtime.parakeet_cli.is_none() {
+        install_cuda_bundle(&mut progress)?;
     }
-    if runtime.whistle_model.is_none() {
-        progress("Downloading and verifying Whistle (16.9 MB)…".into());
-        let url = format!("https://huggingface.co/Cactus-Compute/whistle/resolve/{WHISTLE_MODEL_REVISION}/whistle.cact");
+    if runtime.parakeet_model.is_none() {
+        progress("Downloading and verifying Parakeet TDT 0.6B Q8 (669 MB)…".into());
+        let url = format!("https://huggingface.co/ggml-org/parakeet-GGUF/resolve/{PARAKEET_MODEL_REVISION}/{PARAKEET_MODEL_FILE}");
         download_verified(
             &url,
-            &root.join("models/whistle.cact"),
-            WHISTLE_MODEL_SHA256,
+            &root.join("models").join(PARAKEET_MODEL_FILE),
+            PARAKEET_MODEL_SHA256,
         )?;
     }
     Ok(())
@@ -220,6 +200,49 @@ try {{
 pub(crate) fn download_verified(url: &str, destination: &Path, sha256: &str) -> Result<(), String> {
     // Download beside the destination so final publication stays on one volume.
     let temporary = destination.with_extension("download.tmp");
+    // curl.exe ships with Windows 10 1803+ and streams at line speed;
+    // Invoke-WebRequest buffers progress records and crawls on large files.
+    match Command::new("curl.exe")
+        .args([
+            "--location",
+            "--fail",
+            "--retry",
+            "3",
+            "--retry-delay",
+            "2",
+            "--silent",
+            "--show-error",
+            "--output",
+        ])
+        .arg(&temporary)
+        .arg(url)
+        .status()
+    {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!(
+                "Dependency download failed with exit code {}.",
+                status.code().unwrap_or_default()
+            ));
+        }
+        // No curl.exe on this system: fall back to the slow PowerShell path.
+        Err(_) => return download_verified_with_powershell(url, destination, sha256, &temporary),
+    }
+    if !verified_file(&temporary, sha256) {
+        let _ = fs::remove_file(&temporary);
+        return Err("Dependency checksum mismatch".into());
+    }
+    fs::rename(&temporary, destination)
+        .map_err(|error| format!("Could not publish dependency: {error}"))
+}
+
+fn download_verified_with_powershell(
+    url: &str,
+    destination: &Path,
+    sha256: &str,
+    temporary: &Path,
+) -> Result<(), String> {
     let script = format!(
         r#"
 $ErrorActionPreference = 'Stop'
@@ -232,7 +255,7 @@ try {{
     if (Test-Path -LiteralPath $temporary) {{ Remove-Item -LiteralPath $temporary -Force }}
 }}
 "#,
-        temporary = ps_path(&temporary),
+        temporary = ps_path(temporary),
         url = ps_string(url),
         sha256 = ps_string(sha256),
         destination = ps_path(destination)
@@ -273,11 +296,9 @@ fn executable_candidates(variable: &str, name: &str) -> Vec<PathBuf> {
         name.into()
     };
     if let Some(root) = persistent_app_root() {
-        candidates.push(root.join("tools/whistle").join(&name));
         candidates.push(root.join("tools").join(&name));
     }
     if let Some(root) = executable_dir() {
-        candidates.push(root.join("tools/whistle").join(&name));
         candidates.push(root.join("tools").join(&name));
         candidates.push(root.join(&name));
     }
@@ -317,42 +338,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_command_forces_english_requests_times_and_keeps_paths_literal() {
-        let command = whistle_command(
-            Path::new("needle.exe"),
-            Path::new("C:/O'Brien/whistle.cact"),
-            Path::new("audio with spaces.wav"),
-        );
-        let args = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            args,
-            [
-                "--model",
-                "C:/O'Brien/whistle.cact",
-                "--audio",
-                "audio with spaces.wav",
-                "--audio-word-timestamps",
-                "--audio-language",
-                "en"
-            ]
-        );
-    }
-
-    #[test]
     fn owned_runtime_assets_are_pinned_and_unverified_bytes_fail() {
-        for digest in [
-            WHISTLE_MODEL_SHA256,
-            WHISTLE_WINDOWS_SHA256,
-            WHISTLE_LINUX_SHA256,
-        ] {
-            assert_eq!(digest.len(), 64);
-        }
+        assert_eq!(PARAKEET_MODEL_SHA256.len(), 64);
         assert!(!verified_file(
-            Path::new("missing.cact"),
-            WHISTLE_MODEL_SHA256
+            Path::new("missing.bin"),
+            PARAKEET_MODEL_SHA256
         ));
         assert_eq!(ps_string("O'Brien"), "'O''Brien'");
     }
@@ -363,6 +353,9 @@ mod tests {
             ffmpeg: Some("ffmpeg.exe".into()),
             ..Default::default()
         };
-        assert_eq!(runtime.summary(), "Missing: Whistle engine, Whistle model");
+        assert_eq!(
+            runtime.summary(),
+            "Missing: Parakeet engine, Parakeet model"
+        );
     }
 }

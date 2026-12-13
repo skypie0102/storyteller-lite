@@ -1,6 +1,6 @@
 # Native UI rebuild
 
-StoryTeller Lite uses one native Rust + Slint window, with New book, Queue and Settings workspaces. Whistle is the default; Settings also offers optional English transcription with Whisper Turbo on NVIDIA GPUs.
+StoryTeller Lite uses one native Rust + Slint window, with New book, Queue and Settings workspaces. Parakeet is the default; Settings also offers optional English transcription with Whisper Turbo on NVIDIA GPUs.
 
 The default appearance is **Dark**, regardless of the system theme. Settings → Appearance → Theme offers Dark and Light; selection updates both custom surfaces/text and native buttons, menus, selectors and scrollbars immediately. The choice is saved in the application's `appearance.json` and restored before the window opens. Missing or unreadable preferences use Dark. Appearance is separate from job settings and never changes queued books or cached processing.
 
@@ -12,7 +12,7 @@ The app scans local tools in the background on startup. Start book requires both
 
 Processing preferences are in Settings rather than repeated beside every book. Defaults are Opus/64K, Smart review, English and Automatic CPU workers. Startup and Check setup scan available logical CPU threads and RAM on the computer running the app, alongside runtime discovery. Settings displays the detected resources and a starting worker recommendation. Manual counts of 1–16 override it. Automatic resolves to a concrete count when a book is queued; saved and recovered books keep that count. Preferences apply to newly queued books.
 
-Whistle transcription uses the pinned CPU engine. Selecting Whisper shows separate CUDA engine/model readiness and detected free VRAM; its CPU-worker selector is disabled because GPU jobs use one worker. Downloads are explicit and unavailable when hardware setup is insufficient. Backend preferences apply only to newly queued books; each waiting row displays its saved engine/worker count, and Resume queue checks the next book's saved backend. The recommendation leaves CPU/RAM headroom and is a heuristic, not a measured fastest setting. If CPU or RAM information is unavailable, Automatic falls back to one worker. [RUNTIME.md](RUNTIME.md) records the policy and its limits.
+Parakeet transcription uses the pinned CPU engine (`parakeet-cli` from the shared whisper.cpp bundle). Selecting Whisper shows separate CUDA engine/model readiness and detected free VRAM; its CPU-worker selector is disabled because GPU jobs use one worker. Downloads are explicit and unavailable when hardware setup is insufficient. Backend preferences apply only to newly queued books; each waiting row displays its saved engine/worker count, and Resume queue checks the next book's saved backend. The recommendation leaves CPU/RAM headroom and is a heuristic, not a measured fastest setting. If CPU or RAM information is unavailable, Automatic falls back to one worker. [RUNTIME.md](RUNTIME.md) records the policy and its limits.
 
 ## Processing and queue
 

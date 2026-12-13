@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
-// Leave headroom for silence-aware boundary refinement under Whistle's 30 s cap.
+// Leave headroom for silence-aware boundary refinement under Parakeet's 25 s input cap.
 pub const DEFAULT_MAX_TRANSCRIPTION_CHUNK_MS: u64 = 25_000;
 pub const CHAPTER_BOUNDARY_TOLERANCE_MS: u64 = 2_500;
 
@@ -87,7 +87,7 @@ pub fn plan_transcription_chunks(
         duration_ms,
         chapter_boundaries_ms,
         max_chunk_ms,
-        crate::WHISTLE_MAX_CHUNK_MS,
+        crate::PARAKEET_MAX_CHUNK_MS,
     )
 }
 
@@ -145,7 +145,7 @@ pub(crate) fn plan_transcription_chunks_with_limit(
 }
 
 pub fn validate_chunk_plan(duration_ms: u64, chunks: &[TranscriptionChunk]) -> Result<(), String> {
-    validate_chunk_plan_with_limit(duration_ms, chunks, crate::WHISTLE_MAX_CHUNK_MS)
+    validate_chunk_plan_with_limit(duration_ms, chunks, crate::PARAKEET_MAX_CHUNK_MS)
 }
 
 pub(crate) fn validate_chunk_plan_with_limit(
@@ -307,27 +307,27 @@ mod tests {
 
     #[test]
     fn chapter_preference_never_exceeds_the_model_limit() {
-        let chunks = plan_transcription_chunks(60_001, &[28_000, 30_001, 58_000], 30_000).unwrap();
-        assert_eq!(chunks[0].end_ms, 28_000);
-        assert_eq!(chunks[1].end_ms, 58_000);
+        let chunks = plan_transcription_chunks(60_001, &[18_000, 38_000], 20_000).unwrap();
+        assert_eq!(chunks[0].end_ms, 18_000);
+        assert_eq!(chunks[1].end_ms, 38_000);
         assert_eq!(chunks.last().unwrap().end_ms, 60_001);
-        assert!(chunks.iter().all(|chunk| chunk.duration_ms() <= 30_000));
+        assert!(chunks.iter().all(|chunk| chunk.duration_ms() <= 20_000));
     }
 
     #[test]
     fn covers_a_long_book_including_the_final_millisecond() {
-        for duration in [1, 29_999, 30_000, 30_001, 36_000_001] {
-            let chunks = plan_transcription_chunks(duration, &[], 30_000).unwrap();
+        for duration in [1, 19_999, 20_000, 20_001, 36_000_001] {
+            let chunks = plan_transcription_chunks(duration, &[], 20_000).unwrap();
             validate_chunk_plan(duration, &chunks).unwrap();
             assert_eq!(chunks.last().unwrap().end_ms, duration);
-            assert!(chunks.iter().all(|chunk| chunk.duration_ms() <= 30_000));
+            assert!(chunks.iter().all(|chunk| chunk.duration_ms() <= 20_000));
         }
-        assert!(plan_transcription_chunks(40_000, &[], 30_001).is_err());
+        assert!(plan_transcription_chunks(40_000, &[], 25_001).is_err());
     }
 
     #[test]
     fn merges_local_chunk_timestamps_into_global_timeline() {
-        let chunks = plan_transcription_chunks(60_000, &[], 30_000).unwrap();
+        let chunks = plan_transcription_chunks(40_000, &[], 20_000).unwrap();
         let parts = vec![
             (
                 chunks[0],
@@ -352,15 +352,15 @@ mod tests {
                 },
             ),
         ];
-        let merged = merge_chunk_transcripts(60_000, &parts).unwrap();
+        let merged = merge_chunk_transcripts(40_000, &parts).unwrap();
         assert_eq!(merged.segments[0].start_ms, 1_000);
-        assert_eq!(merged.segments[1].start_ms, 32_000);
-        assert_eq!(merged.segments[1].end_ms, 38_000);
+        assert_eq!(merged.segments[1].start_ms, 22_000);
+        assert_eq!(merged.segments[1].end_ms, 28_000);
     }
 
     #[test]
     fn merge_allows_a_silent_chunk_but_not_an_empty_final_transcript() {
-        let chunks = plan_transcription_chunks(60_000, &[], 30_000).unwrap();
+        let chunks = plan_transcription_chunks(40_000, &[], 20_000).unwrap();
         let parts = vec![
             (
                 chunks[0],
@@ -381,7 +381,7 @@ mod tests {
                 },
             ),
         ];
-        assert!(merge_chunk_transcripts(60_000, &parts).is_ok());
+        assert!(merge_chunk_transcripts(40_000, &parts).is_ok());
 
         let all_silent = vec![
             (
@@ -399,6 +399,6 @@ mod tests {
                 },
             ),
         ];
-        assert!(merge_chunk_transcripts(60_000, &all_silent).is_err());
+        assert!(merge_chunk_transcripts(40_000, &all_silent).is_err());
     }
 }

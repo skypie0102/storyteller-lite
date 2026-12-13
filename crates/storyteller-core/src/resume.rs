@@ -145,7 +145,7 @@ mod tests {
         ResumeContext {
             epub_source: "epub:one".into(),
             audiobook_source: "audio:one".into(),
-            transcription_backend: "whistle:one".into(),
+            transcription_backend: "parakeet:one".into(),
             alignment_backend: "align:one".into(),
             audio_backend: "ffmpeg:one".into(),
             ocr_backend: "ocr:one".into(),

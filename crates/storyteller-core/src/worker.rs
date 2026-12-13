@@ -327,7 +327,7 @@ mod tests {
         ResumeContext {
             epub_source: "epub:one".into(),
             audiobook_source: "audio:one".into(),
-            transcription_backend: "whistle:one".into(),
+            transcription_backend: "parakeet:one".into(),
             alignment_backend: "align:one".into(),
             audio_backend: "audio:one".into(),
             ocr_backend: "ocr:one".into(),
@@ -489,7 +489,7 @@ mod tests {
         capture_artifact(&workspace, PipelineStage::Analyze, "transcript.json");
 
         let mut changed = context.clone();
-        changed.transcription_backend = "whistle:two".into();
+        changed.transcription_backend = "parakeet:two".into();
         let validated = apply_validated_resume(
             &mut job,
             &workspace,

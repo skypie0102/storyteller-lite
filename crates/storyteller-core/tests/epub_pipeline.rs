@@ -48,10 +48,10 @@ fn write_source_epub(path: &Path) {
 }
 
 #[test]
-fn whistle_word_times_survive_chunk_merge_alignment_and_epub_validation() {
+fn parakeet_word_times_survive_chunk_merge_alignment_and_epub_validation() {
     use storyteller_core::{
         align_transcript_to_corpus, create_audio_review_report, extract_epub_corpus,
-        merge_chunk_transcripts, parse_whistle_transcript, write_transcript, TranscriptionChunk,
+        merge_chunk_transcripts, parse_parakeet_transcript, write_transcript, TranscriptionChunk,
     };
     let root = temp_root();
     fs::create_dir_all(&root).unwrap();
@@ -60,17 +60,25 @@ fn whistle_word_times_survive_chunk_merge_alignment_and_epub_validation() {
     let cancellation = CancellationToken::default();
     let corpus_path = root.join("corpus.json");
     extract_epub_corpus(&source, &corpus_path, &cancellation).unwrap();
-    let first = parse_whistle_transcript(
-        r#"{"text":"One line.","language":"en","words":[
-        {"word":"One","start":0.1,"end":0.5,"probability":0.9},
-        {"word":"line.","start":0.5,"end":1.2,"probability":0.9}] }"#,
+    let first = parse_parakeet_transcript(
+        r#"Processing file: chunk-0.wav
+Segments (1):
+Segment 0: [10 -> 120] "One line."
+Tokens [2]:
+  [ 0] id=  1 frame=  1 dur_idx= 1 dur_val= 1 p=0.9000 plog=-0.1054 t0=  10 t1=  50 word_start=true "▁One"
+  [ 1] id=  2 frame=  5 dur_idx= 1 dur_val= 1 p=0.9000 plog=-0.1054 t0=  50 t1= 120 word_start=false " line."
+"#,
         25_000,
     )
     .unwrap();
-    let second = parse_whistle_transcript(
-        r#"{"text":"Second line.","language":"en","words":[
-        {"word":"Second","start":0.2,"end":0.8,"probability":0.9},
-        {"word":"line.","start":0.8,"end":1.7,"probability":0.9}] }"#,
+    let second = parse_parakeet_transcript(
+        r#"Processing file: chunk-1.wav
+Segments (1):
+Segment 0: [20 -> 170] "Second line."
+Tokens [2]:
+  [ 0] id=  3 frame=  2 dur_idx= 1 dur_val= 1 p=0.9000 plog=-0.1054 t0=  20 t1=  80 word_start=true "▁Second"
+  [ 1] id=  4 frame=  8 dur_idx= 1 dur_val= 1 p=0.9000 plog=-0.1054 t0=  80 t1= 170 word_start=false " line."
+"#,
         25_000,
     )
     .unwrap();
@@ -409,13 +417,13 @@ fn assert_cached_publication_is_rechecked(root: &Path, published: &Path) {
     let resume = ResumeContext {
         epub_source: "fixture:epub".into(),
         audiobook_source: "fixture:audio".into(),
-        transcription_backend: "fixture:whistle".into(),
+        transcription_backend: "fixture:parakeet".into(),
         alignment_backend: "fixture:align".into(),
         audio_backend: "fixture:audio".into(),
         ocr_backend: "fixture:ocr".into(),
         epub_backend: "fixture:epub".into(),
         effective_language: "en".into(),
-        effective_transcription_model: "whistle".into(),
+        effective_transcription_model: "parakeet-tdt-0.6b-v3-q8_0".into(),
         settings: job.settings.clone(),
     };
     let artifacts = [

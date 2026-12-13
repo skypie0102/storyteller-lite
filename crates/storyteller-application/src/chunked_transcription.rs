@@ -8,11 +8,12 @@ use std::{
     time::Duration,
 };
 use storyteller_core::{
-    contextual_transcription_windows, merge_contextual_word_transcripts, parse_whisper_words,
-    parse_whistle_words, plan_transcription_chunks_for_backend, run_cancellable_command,
-    validate_chunk_plan_for_backend, write_transcript, CancellationToken, CommandOutput,
-    CommandRunError, CommandStream, TimedWord, TranscriptionBackend, TranscriptionChunk,
-    TranscriptionChunkPolicy, TranscriptionWindow, WhisperNativeProgress, WhisperProgressTracker,
+    contextual_transcription_windows, merge_contextual_word_transcripts, parse_parakeet_words,
+    parse_whisper_words, plan_transcription_chunks_for_backend, run_cancellable_command,
+    split_parakeet_sections, validate_chunk_plan_for_backend, write_transcript, CancellationToken,
+    CommandOutput, CommandRunError, CommandStream, TimedWord, TranscriptionBackend,
+    TranscriptionChunk, TranscriptionChunkPolicy, TranscriptionWindow, WhisperNativeProgress,
+    WhisperProgressTracker,
 };
 
 const SILENCE_SEARCH_RADIUS_MS: u64 = 2_500;
@@ -21,6 +22,9 @@ const SILENCE_NOISE_DB: i32 = -40;
 // Eight <=307.5-second mono PCM files use at most 78.8 MB of temporary audio.
 // Inference remains sequential in one CLI/GPU context, not eight GPU workers.
 const WHISPER_CHUNKS_PER_INVOCATION: usize = 8;
+// Eight <=25-second Parakeet windows use at most 6.4 MB of temporary audio
+// and amortize one model load across the batch.
+const PARAKEET_CHUNKS_PER_INVOCATION: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkedTranscriptionSummary {
@@ -48,20 +52,20 @@ pub struct ChunkedTranscriptionConfig {
 
 #[derive(Debug, Clone)]
 pub enum TranscriptionEngine {
-    Whistle { executable: PathBuf, model: PathBuf },
+    Parakeet { executable: PathBuf, model: PathBuf },
     WhisperCuda { executable: PathBuf, model: PathBuf },
 }
 
 impl TranscriptionEngine {
     fn backend(&self) -> TranscriptionBackend {
         match self {
-            Self::Whistle { .. } => TranscriptionBackend::Whistle,
+            Self::Parakeet { .. } => TranscriptionBackend::Parakeet,
             Self::WhisperCuda { .. } => TranscriptionBackend::WhisperCuda,
         }
     }
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Whistle { .. } => "Whistle / native CPU",
+            Self::Parakeet { .. } => "Parakeet TDT / native CPU",
             Self::WhisperCuda { .. } => "Whisper Turbo / NVIDIA GPU",
         }
     }
@@ -206,7 +210,7 @@ fn run_chunk_workers(
             let windows = match queue.lock() {
                 Ok(mut queue) => {
                     let limit = match config.engine {
-                        TranscriptionEngine::Whistle { .. } => 1,
+                        TranscriptionEngine::Parakeet { .. } => PARAKEET_CHUNKS_PER_INVOCATION,
                         TranscriptionEngine::WhisperCuda { .. } => WHISPER_CHUNKS_PER_INVOCATION,
                     };
                     let count = queue.len().min(limit);
@@ -502,11 +506,10 @@ fn transcribe_chunk_batch(
     cancellation: &CancellationToken,
     on_progress: &mut dyn FnMut(usize, u8),
 ) -> Result<Vec<(TranscriptionWindow, Vec<TimedWord>)>, String> {
-    let whisper = matches!(config.engine, TranscriptionEngine::WhisperCuda { .. });
-    let limit = if whisper {
-        WHISPER_CHUNKS_PER_INVOCATION
-    } else {
-        1
+    let gpu = matches!(config.engine, TranscriptionEngine::WhisperCuda { .. });
+    let limit = match config.engine {
+        TranscriptionEngine::Parakeet { .. } => PARAKEET_CHUNKS_PER_INVOCATION,
+        TranscriptionEngine::WhisperCuda { .. } => WHISPER_CHUNKS_PER_INVOCATION,
     };
     if windows.is_empty() || windows.len() > limit {
         return Err("Invalid transcription batch size.".into());
@@ -531,36 +534,61 @@ fn transcribe_chunk_batch(
         return Err("Transcription was cancelled.".into());
     }
     let mut command = match &config.engine {
-        TranscriptionEngine::Whistle { executable, model } => {
-            crate::runtime_setup::whistle_command(executable, model, &inputs[0].0)
+        TranscriptionEngine::Parakeet { executable, model } => {
+            let wavs = inputs
+                .iter()
+                .map(|(wav, _)| wav.clone())
+                .collect::<Vec<_>>();
+            crate::whisper_runtime::parakeet_command(executable, model, &wavs)
         }
         TranscriptionEngine::WhisperCuda { executable, model } => {
             crate::whisper_runtime::whisper_command(executable, model, &inputs)
         }
     };
     let mut progress = WhisperProgressTracker::new(&inputs);
+    let mut parakeet_markers = 0usize;
     let output = run_transcription_command(
         &mut command,
         config.engine.label(),
-        whisper,
+        gpu,
         cancellation,
         &mut |stream, line| {
-            if whisper {
+            if gpu {
                 if let Some(event) = progress.observe(stream, line) {
                     on_progress(windows[event.input_index].owned.index, event.percent);
+                }
+            } else if stream == CommandStream::Stderr && line.starts_with("Processing file: ") {
+                // Each marker announces the next input, so the previous
+                // window's decode is finished.
+                parakeet_markers += 1;
+                if parakeet_markers > 1 {
+                    on_progress(windows[parakeet_markers - 2].owned.index, 100);
                 }
             }
         },
     )?;
-    let result = if whisper {
+    let result = if gpu {
         read_whisper_batch(windows, &inputs, &output)
     } else {
-        parse_whistle_words(&output.stdout, windows[0].duration_ms())
-            .map(|words| vec![(windows[0], words)])
+        let sections = split_parakeet_sections(&output.stderr);
+        if sections.len() != windows.len() {
+            return Err(format!(
+                "Parakeet returned {} sections for {} inputs.",
+                sections.len(),
+                windows.len()
+            ));
+        }
+        sections
+            .iter()
+            .zip(windows)
+            .map(|(section, &window)| {
+                parse_parakeet_words(section, window.duration_ms()).map(|words| (window, words))
+            })
+            .collect()
     };
     for (wav, prefix) in inputs {
         let _ = fs::remove_file(wav);
-        if whisper {
+        if gpu {
             let _ = fs::remove_file(prefix.with_extension("json"));
         }
     }
@@ -570,13 +598,13 @@ fn transcribe_chunk_batch(
 fn run_transcription_command(
     command: &mut Command,
     label: &str,
-    whisper: bool,
+    gpu: bool,
     cancellation: &CancellationToken,
     on_line: &mut dyn FnMut(CommandStream, &str),
 ) -> Result<CommandOutput, String> {
     let mut gpu_failed = false;
     let result = run_cancellable_command(command, cancellation, |stream, line| {
-        if whisper
+        if gpu
             && stream == CommandStream::Stderr
             && crate::whisper_runtime::cuda_initialization_failed(line)
         {
@@ -588,7 +616,7 @@ fn run_transcription_command(
         }
     });
     if gpu_failed {
-        return Err("Whisper GPU initialization failed; CPU fallback was stopped. Check your NVIDIA driver and free VRAM, or select Whistle for a new book.".into());
+        return Err("Whisper GPU initialization failed; CPU fallback was stopped. Check your NVIDIA driver and free VRAM, or select Parakeet for a new book.".into());
     }
     match result {
         Ok(output) if output.success => Ok(output),

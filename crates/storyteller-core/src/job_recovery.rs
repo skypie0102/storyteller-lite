@@ -263,19 +263,20 @@ impl JobRecoveryRecord {
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"))
-            .unwrap_or(crate::WHISTLE_LANGUAGE)
+            .unwrap_or(crate::PARAKEET_LANGUAGE)
             .to_ascii_lowercase();
-        let unsupported_language = crate::validate_whistle_language(&requested_language).is_err();
+        let unsupported_language = crate::validate_parakeet_language(&requested_language).is_err();
         let settings = JobSettings {
             audio,
-            language: Some(crate::WHISTLE_LANGUAGE.into()),
+            language: Some(crate::PARAKEET_LANGUAGE.into()),
             transcription_backend: if version < 3 {
-                crate::TranscriptionBackend::Whistle
+                crate::TranscriptionBackend::Parakeet
             } else {
                 self.transcription_backend
             },
-            transcription_model: if legacy_whisper {
-                "whistle".into()
+            // The retired Whistle backend is replaced by Parakeet on recovery.
+            transcription_model: if legacy_whisper || self.transcription_model == "whistle" {
+                crate::TranscriptionBackend::Parakeet.model_name().into()
             } else {
                 self.transcription_model
             },
@@ -438,12 +439,12 @@ mod tests {
         ResumeContext {
             epub_source: "epub:one".into(),
             audiobook_source: "audio:one".into(),
-            transcription_backend: "whistle:one".into(),
+            transcription_backend: "parakeet:one".into(),
             alignment_backend: "align:one".into(),
             audio_backend: "audio:one".into(),
             ocr_backend: "ocr:one".into(),
             epub_backend: "epub:one".into(),
-            effective_language: crate::WHISTLE_LANGUAGE.into(),
+            effective_language: crate::PARAKEET_LANGUAGE.into(),
             effective_transcription_model: "model:one".into(),
             settings: settings.clone(),
         }
@@ -597,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_whisper_jobs_restart_analysis_with_whistle_and_remain_paused() {
+    fn legacy_whisper_jobs_restart_analysis_with_parakeet_and_remain_paused() {
         let path = recovery_path();
         let settings = JobSettings::default();
         let context = context(&settings);
@@ -626,7 +627,10 @@ mod tests {
         let restored = &recovered.queue.jobs()[0];
         assert_eq!(recovered.queue.state(), crate::QueueState::Paused);
         assert_eq!(restored.status, JobStatus::Waiting);
-        assert_eq!(restored.settings.transcription_model, "whistle");
+        assert_eq!(
+            restored.settings.transcription_model,
+            crate::TranscriptionBackend::Parakeet.model_name()
+        );
         assert_eq!(restored.checkpoints.len(), 1);
         assert_eq!(restored.checkpoints[0].stage, PipelineStage::Prepare);
         write_queue_recovery(&path, &recovered.queue).unwrap();
@@ -693,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn version_two_records_without_a_backend_remain_whistle() {
+    fn version_two_records_without_a_backend_remain_parakeet() {
         let path = recovery_path();
         let mut queue = JobQueue::default();
         queue.enqueue(Job::new(inputs("CPU book"), JobSettings::default()).unwrap());
@@ -708,7 +712,7 @@ mod tests {
         let recovered = read_queue_recovery(&path).unwrap();
         assert_eq!(
             recovered.queue.jobs()[0].settings.transcription_backend,
-            crate::TranscriptionBackend::Whistle
+            crate::TranscriptionBackend::Parakeet
         );
         let _ = fs::remove_file(path);
     }

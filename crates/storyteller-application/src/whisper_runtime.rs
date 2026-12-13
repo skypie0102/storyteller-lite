@@ -1,4 +1,5 @@
-//! Optional pinned Windows CUDA runtime. The base installation remains Whistle-only.
+//! Optional pinned Windows CUDA runtime. One bundle serves both the Whisper
+//! GPU backend and the Parakeet CPU backend.
 use crate::{persistent_app_root, runtime_setup::*, RuntimeStatus};
 use std::{
     env, fs,
@@ -13,6 +14,28 @@ pub const WHISPER_MODEL_REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958
 pub const WHISPER_MODEL_SHA256: &str =
     "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
 pub const MIN_WHISPER_FREE_VRAM_MIB: u64 = 4096;
+pub const PARAKEET_MODEL_REVISION: &str = "35156454d1a39de06863303dd209fd2bed6ee079";
+pub const PARAKEET_MODEL_SHA256: &str =
+    "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e";
+pub const PARAKEET_MODEL_FILE: &str = "ggml-parakeet-tdt-0.6b-v3-q8_0.bin";
+
+// The official CUDA 11.8 archive does not bundle cuBLAS, yet ggml-cuda.dll
+// hard-imports both DLLs; without them the CUDA backend never loads and GPU
+// initialization fails even on a healthy machine. These are NVIDIA's own
+// redistribution through its PyPI package.
+pub const CUBLAS_WHEEL_URL: &str = "https://files.pythonhosted.org/packages/0b/1d/7a78cd36fd5e3da4021b3ac2c2c8b2651dd72345b7c3ecc0d3e051884f50/nvidia_cublas_cu11-11.11.3.6-py3-none-win_amd64.whl";
+pub const CUBLAS_WHEEL_SHA256: &str =
+    "6ab12b1302bef8ac1ff4414edd1c059e57f4833abef9151683fb8f4de25900be";
+const CUBLAS_WHEEL_DLLS: &[(&str, &str)] = &[
+    (
+        "cublas64_11.dll",
+        "8ca516b96b29c2fba2344909a896bc1cd7951f6cd11fe595a8a3929c02cccbed",
+    ),
+    (
+        "cublasLt64_11.dll",
+        "3d06ca4e4893adb7a153ecd23a540e92817c967312b44646d8c3f91b089196e6",
+    ),
+];
 
 // Only these verified files are published from the official CUDA 11.8 archive.
 const BUNDLE_FILES: &[(&str, &str)] = &[
@@ -88,6 +111,22 @@ const BUNDLE_FILES: &[(&str, &str)] = &[
         "whisper.dll",
         "6971177f718779941900a08e4d3e81d4edb1fb52be2c0b6296c0479071c221ff",
     ),
+    (
+        "parakeet-cli.exe",
+        "536e3f8d4dde7ec638eaf3cd09ea83df9e79ba4ac80bf336b53f5237fd0f957c",
+    ),
+    (
+        "parakeet.dll",
+        "5802bcdfaa62bb0576fb7d6bf7c27c1a92904aecdc50a01d6824eb79bccaf666",
+    ),
+    (
+        "cublas64_11.dll",
+        "8ca516b96b29c2fba2344909a896bc1cd7951f6cd11fe595a8a3929c02cccbed",
+    ),
+    (
+        "cublasLt64_11.dll",
+        "3d06ca4e4893adb7a153ecd23a540e92817c967312b44646d8c3f91b089196e6",
+    ),
 ];
 
 #[derive(Debug, Clone)]
@@ -143,8 +182,8 @@ pub(crate) fn detect_whisper_runtime() -> WhisperRuntimeStatus {
     let gpu = detect_nvidia_gpu();
     let gpu_text = match &gpu {
         Some(gpu) if gpu.free_vram_mib >= MIN_WHISPER_FREE_VRAM_MIB => format!("{} · {:.1} GB free VRAM · 1 GPU worker", gpu.name, gpu.free_vram_mib as f64 / 1024.0),
-        Some(gpu) => format!("{} · {:.1} GB free VRAM. Whisper needs at least 4 GB free; close other GPU apps or choose Whistle.", gpu.name, gpu.free_vram_mib as f64 / 1024.0),
-        None => "No compatible NVIDIA GPU detected. Choose Whistle or install your NVIDIA driver, then check setup.".into(),
+        Some(gpu) => format!("{} · {:.1} GB free VRAM. Whisper needs at least 4 GB free; close other GPU apps or choose Parakeet.", gpu.name, gpu.free_vram_mib as f64 / 1024.0),
+        None => "No compatible NVIDIA GPU detected. Choose Parakeet or install your NVIDIA driver, then check setup.".into(),
     };
     let mut cli_candidates = Vec::new();
     let mut model_candidates = Vec::new();
@@ -212,13 +251,18 @@ fn parse_nvidia_inventory(csv: &str) -> Option<NvidiaGpu> {
     })
 }
 
+/// The Parakeet CPU backend runs from the same pinned bundle directory.
+pub(crate) fn parakeet_cli_in_pinned_bundle(path: &Path) -> bool {
+    path.file_name().and_then(|s| s.to_str()) == Some("parakeet-cli.exe")
+        && path.parent().is_some_and(verified_bundle_dir)
+}
+
 fn verified_bundle(cli: &Path) -> bool {
-    if cli.file_name().and_then(|s| s.to_str()) != Some("whisper-cli.exe") {
-        return false;
-    }
-    let Some(dir) = cli.parent() else {
-        return false;
-    };
+    cli.file_name().and_then(|s| s.to_str()) == Some("whisper-cli.exe")
+        && cli.parent().is_some_and(verified_bundle_dir)
+}
+
+fn verified_bundle_dir(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
@@ -246,29 +290,37 @@ fn verified_bundle(cli: &Path) -> bool {
         .all(|(file, hash)| verified_file(&dir.join(file), hash))
 }
 
-pub fn install_whisper_dependencies(
-    runtime: &RuntimeStatus,
-    mut progress: impl FnMut(String),
-) -> Result<(), String> {
-    if !runtime.whisper.hardware_ready() {
-        return Err(runtime.whisper.gpu_text.clone());
-    }
-    install_ffmpeg_if_missing(runtime, &mut progress)?;
+/// Installs the pinned engine bundle shared by Whisper (GPU) and Parakeet
+/// (CPU): the official CUDA archive plus NVIDIA's cuBLAS DLLs, which the
+/// archive omits even though ggml-cuda.dll hard-imports them.
+pub(crate) fn install_cuda_bundle(progress: &mut impl FnMut(String)) -> Result<(), String> {
     let root = persistent_app_root().ok_or("Windows LOCALAPPDATA is unavailable.")?;
-    if runtime.whisper.cli.is_none() {
-        progress("Downloading and verifying Whisper CUDA (273 MB)…".into());
-        let archive = root.join("tools/whisper-cuda.download.zip");
-        let url = format!("https://github.com/ggml-org/whisper.cpp/releases/download/{WHISPER_RELEASE}/whisper-cublas-11.8.0-bin-x64.zip");
-        download_verified(&url, &archive, WHISPER_ARCHIVE_SHA256)?;
-        let expanded = root.join("tools/whisper-cuda.extract.tmp");
-        let staged = root.join("tools/whisper-cuda.publish.tmp");
-        let destination = root.join("tools/whisper-cuda");
-        let backup = root.join("tools/whisper-cuda.previous.tmp");
-        let copies = BUNDLE_FILES.iter().map(|(name, hash)| format!("$source = Join-Path $expanded 'Release/{name}'\nif ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne '{hash}') {{ throw 'Whisper bundle checksum mismatch' }}\nCopy-Item -LiteralPath $source -Destination (Join-Path $staged '{name}')\n")).collect::<String>();
-        let script = format!(
-            r#"
+    progress("Downloading and verifying the Whisper CUDA engine (273 MB)…".into());
+    let archive = root.join("tools/whisper-cuda.download.zip");
+    let url = format!("https://github.com/ggml-org/whisper.cpp/releases/download/{WHISPER_RELEASE}/whisper-cublas-11.8.0-bin-x64.zip");
+    download_verified(&url, &archive, WHISPER_ARCHIVE_SHA256)?;
+    progress("Downloading and verifying the cuBLAS runtime (427 MB)…".into());
+    let wheel = root.join("tools/cublas-wheel.download.whl");
+    download_verified(CUBLAS_WHEEL_URL, &wheel, CUBLAS_WHEEL_SHA256)?;
+    let expanded = root.join("tools/whisper-cuda.extract.tmp");
+    let staged = root.join("tools/whisper-cuda.publish.tmp");
+    let destination = root.join("tools/whisper-cuda");
+    let backup = root.join("tools/whisper-cuda.previous.tmp");
+    let copies = BUNDLE_FILES
+        .iter()
+        .filter(|(name, _)| !CUBLAS_WHEEL_DLLS.iter().any(|(wheel_name, _)| wheel_name == name))
+        .map(|(name, hash)| format!("$source = Join-Path $expanded 'Release/{name}'\nif ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne '{hash}') {{ throw 'Whisper bundle checksum mismatch' }}\nCopy-Item -LiteralPath $source -Destination (Join-Path $staged '{name}')\n"))
+        .collect::<String>();
+    let cublas = CUBLAS_WHEEL_DLLS
+        .iter()
+        .map(|(name, hash)| format!("$entry = $zip.Entries | Where-Object {{ $_.FullName -eq 'nvidia/cublas/bin/{name}' }}\nif ($null -eq $entry) {{ throw 'cuBLAS wheel entry missing' }}\n$target = Join-Path $staged '{name}'\n[System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)\nif ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -ne '{hash}') {{ throw 'cuBLAS checksum mismatch' }}\n"))
+        .collect::<String>();
+    let script = format!(
+        r#"
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $expanded = {expanded}
+$wheel = {wheel}
 $staged = {staged}
 $destination = {destination}
 $backup = {backup}
@@ -281,26 +333,47 @@ try {{
     Expand-Archive -LiteralPath {archive} -DestinationPath $expanded
     New-Item -ItemType Directory -Path $staged | Out-Null
     {copies}
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($wheel)
+    try {{
+        {cublas}
+    }} finally {{ $zip.Dispose() }}
     [System.IO.File]::WriteAllText((Join-Path $staged 'LICENSE-whisper.txt'), {license})
     if (Test-Path -LiteralPath $destination) {{ Move-Item -LiteralPath $destination -Destination $backup }}
     try {{ Move-Item -LiteralPath $staged -Destination $destination }}
     catch {{ if (Test-Path -LiteralPath $backup) {{ Move-Item -LiteralPath $backup -Destination $destination }}; throw }}
     if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Recurse -Force }}
 }} finally {{
-    foreach ($path in @($expanded, $staged, {archive})) {{ if (Test-Path -LiteralPath $path) {{ Remove-Item -LiteralPath $path -Recurse -Force }} }}
+    foreach ($path in @($expanded, $staged, {archive}, {wheel})) {{ if (Test-Path -LiteralPath $path) {{ Remove-Item -LiteralPath $path -Recurse -Force }} }}
 }}
 "#,
-            expanded = ps_path(&expanded),
-            staged = ps_path(&staged),
-            destination = ps_path(&destination),
-            backup = ps_path(&backup),
-            archive = ps_path(&archive),
-            license = ps_string(include_str!("../assets/whisper-LICENSE.txt"))
-        );
-        run_powershell(&script)?;
-        if !verified_bundle(&destination.join("whisper-cli.exe")) {
-            return Err("Installed Whisper bundle failed verification.".into());
-        }
+        expanded = ps_path(&expanded),
+        wheel = ps_path(&wheel),
+        staged = ps_path(&staged),
+        destination = ps_path(&destination),
+        backup = ps_path(&backup),
+        archive = ps_path(&archive),
+        copies = copies,
+        cublas = cublas,
+        license = ps_string(include_str!("../assets/whisper-LICENSE.txt"))
+    );
+    run_powershell(&script)?;
+    if !verified_bundle(&destination.join("whisper-cli.exe")) {
+        return Err("Installed Whisper bundle failed verification.".into());
+    }
+    Ok(())
+}
+
+pub fn install_whisper_dependencies(
+    runtime: &RuntimeStatus,
+    mut progress: impl FnMut(String),
+) -> Result<(), String> {
+    if !runtime.whisper.hardware_ready() {
+        return Err(runtime.whisper.gpu_text.clone());
+    }
+    install_ffmpeg_if_missing(runtime, &mut progress)?;
+    let root = persistent_app_root().ok_or("Windows LOCALAPPDATA is unavailable.")?;
+    if runtime.whisper.cli.is_none() {
+        install_cuda_bundle(&mut progress)?;
     }
     if runtime.whisper.model.is_none() {
         progress("Downloading and verifying Whisper Turbo Q5 (574 MB)…".into());
@@ -346,6 +419,24 @@ pub(crate) fn whisper_command(
     command
 }
 
+/// Parakeet replaces the Whistle CPU backend. It runs from the same pinned
+/// bundle with --no-gpu. A single --output-file would overwrite across inputs,
+/// so timings are read from the token sections parakeet-cli prints to stderr.
+pub(crate) fn parakeet_command(executable: &Path, model: &Path, inputs: &[PathBuf]) -> Command {
+    let mut command = Command::new(executable);
+    command
+        .arg("--model")
+        .arg(model)
+        .args(["--threads", "2", "--no-gpu"]);
+    for audio in inputs {
+        command.arg("--file").arg(audio);
+    }
+    command
+        .arg("--print-segments")
+        .env_remove("GGML_BACKEND_PATH");
+    command
+}
+
 pub(crate) fn cuda_initialization_failed(line: &str) -> bool {
     line.strip_prefix("whisper_backend_init_gpu: ")
         .is_some_and(|diagnostic| {
@@ -383,7 +474,7 @@ pub(crate) fn require_cuda_offload(stderr: &str) -> Result<(), String> {
         })
     });
     if !weights_on_cuda || stderr.lines().any(cuda_initialization_failed) {
-        return Err("Whisper could not confirm CUDA offload. Check your NVIDIA driver and free VRAM, or select Whistle for a new book. The saved backend has not been changed.".into());
+        return Err("Whisper could not confirm CUDA offload. Check your NVIDIA driver and free VRAM, or select Parakeet for a new book. The saved backend has not been changed.".into());
     }
     Ok(())
 }
@@ -457,7 +548,35 @@ mod tests {
             .iter()
             .any(|v| v == "--no-gpu" || v == "--no-prints" || v == "--translate"));
         assert!(args.iter().any(|v| v == "C:/O'Brien/model.bin"));
-        assert_eq!(BUNDLE_FILES.len(), 18);
+        assert_eq!(BUNDLE_FILES.len(), 22);
         assert!(!verified_bundle(Path::new("missing/whisper-cli.exe")));
+    }
+    #[test]
+    fn parakeet_command_runs_on_cpu_and_lists_every_input() {
+        let command = parakeet_command(
+            Path::new("parakeet-cli.exe"),
+            Path::new("C:/O'Brien/model.bin"),
+            &["first audio.wav".into(), "second audio.wav".into()],
+        );
+        let args = command
+            .get_args()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(args
+            .windows(2)
+            .any(|v| v == ["--model", "C:/O'Brien/model.bin"]));
+        assert!(args.windows(2).any(|v| v == ["--threads", "2"]));
+        assert!(args.iter().any(|v| v == "--no-gpu"));
+        assert!(args.iter().any(|v| v == "--print-segments"));
+        assert_eq!(args.iter().filter(|v| *v == "--file").count(), 2);
+        assert!(args.iter().any(|v| v == "first audio.wav"));
+        assert!(args.iter().any(|v| v == "second audio.wav"));
+        assert!(!args.iter().any(|v| v == "--output-file"));
+        assert!(!parakeet_cli_in_pinned_bundle(Path::new(
+            "missing/parakeet-cli.exe"
+        )));
+        assert!(!parakeet_cli_in_pinned_bundle(Path::new(
+            "missing/whisper-cli.exe"
+        )));
     }
 }

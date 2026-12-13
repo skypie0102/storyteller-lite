@@ -2,7 +2,9 @@ use crate::{Transcript, TranscriptSegment, TranscriptionBackend, TranscriptionCh
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const MAX_OWNED_WHISTLE_CHUNK_MS: u64 = 27_000;
+// Parakeet degrades badly on long fixed windows; keep ownership in the
+// 15–20 s silence-split range its model documentation recommends.
+pub const MAX_OWNED_PARAKEET_CHUNK_MS: u64 = 20_000;
 pub const MAX_TRANSCRIPTION_CONTEXT_MS: u64 = 2_500;
 const MATCH_DRIFT_MS: u64 = 1_000;
 const MAX_BOUNDARY_WORDS: usize = 256;
@@ -17,10 +19,10 @@ pub struct TranscriptionChunkPolicy {
 impl TranscriptionChunkPolicy {
     pub fn for_backend(backend: TranscriptionBackend) -> Self {
         match backend {
-            TranscriptionBackend::Whistle => Self {
-                target_ms: crate::DEFAULT_MAX_TRANSCRIPTION_CHUNK_MS,
-                max_owned_ms: MAX_OWNED_WHISTLE_CHUNK_MS,
-                max_input_ms: crate::WHISTLE_MAX_CHUNK_MS,
+            TranscriptionBackend::Parakeet => Self {
+                target_ms: 17_500,
+                max_owned_ms: MAX_OWNED_PARAKEET_CHUNK_MS,
+                max_input_ms: crate::PARAKEET_MAX_CHUNK_MS,
             },
             // Application memory/progress bounds; Whisper itself accepts longer files.
             TranscriptionBackend::WhisperCuda => Self {
@@ -443,13 +445,30 @@ pub fn merge_contextual_word_transcripts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Merge semantics are backend-independent; pin the window geometry the
+    // tests below were written against (Parakeet policy on a 40 s book:
+    // 20 s owned chunks with 2.5 s context, clamped at the timeline edges).
     fn windows() -> Vec<TranscriptionWindow> {
-        contextual_transcription_windows(
-            50_000,
-            &crate::plan_transcription_chunks(50_000, &[], 25_000).unwrap(),
-            TranscriptionBackend::Whistle,
-        )
-        .unwrap()
+        vec![
+            TranscriptionWindow {
+                owned: TranscriptionChunk {
+                    index: 0,
+                    start_ms: 0,
+                    end_ms: 20_000,
+                },
+                start_ms: 0,
+                end_ms: 22_500,
+            },
+            TranscriptionWindow {
+                owned: TranscriptionChunk {
+                    index: 1,
+                    start_ms: 20_000,
+                    end_ms: 40_000,
+                },
+                start_ms: 17_500,
+                end_ms: 40_000,
+            },
+        ]
     }
     fn word(start: u64, end: u64, text: &str) -> TimedWord {
         TimedWord {
@@ -468,36 +487,36 @@ mod tests {
     }
 
     #[test]
-    fn context_covers_both_sides_without_exceeding_thirty_seconds_or_the_source() {
+    fn context_covers_both_sides_without_exceeding_the_parakeet_cap_or_the_source() {
         let chunks = (0..3)
             .map(|index| TranscriptionChunk {
                 index,
-                start_ms: index as u64 * 27_000,
-                end_ms: (index as u64 + 1) * 27_000,
+                start_ms: index as u64 * 20_000,
+                end_ms: (index as u64 + 1) * 20_000,
             })
             .collect::<Vec<_>>();
         let windows =
-            contextual_transcription_windows(81_000, &chunks, TranscriptionBackend::Whistle)
+            contextual_transcription_windows(60_000, &chunks, TranscriptionBackend::Parakeet)
                 .unwrap();
         assert_eq!(windows[0].start_ms, 0);
-        assert_eq!(windows[2].end_ms, 81_000);
-        assert_eq!(windows[1].duration_ms(), 30_000);
-        assert_eq!(windows[1].start_ms, 25_500);
-        assert_eq!(windows[1].end_ms, 55_500);
+        assert_eq!(windows[2].end_ms, 60_000);
+        assert_eq!(windows[1].duration_ms(), 25_000);
+        assert_eq!(windows[1].start_ms, 17_500);
+        assert_eq!(windows[1].end_ms, 42_500);
         let too_large = [TranscriptionChunk {
             index: 0,
             start_ms: 0,
-            end_ms: 30_000,
+            end_ms: 25_000,
         }];
         assert!(contextual_transcription_windows(
-            30_000,
+            25_000,
             &too_large,
-            TranscriptionBackend::Whistle
+            TranscriptionBackend::Parakeet
         )
         .is_err());
     }
     #[test]
-    fn whisper_uses_five_minute_ownership_instead_of_whistles_file_limit() {
+    fn whisper_uses_five_minute_ownership_instead_of_parakeets_short_windows() {
         let backend = TranscriptionBackend::WhisperCuda;
         let chunks = plan_transcription_chunks_for_backend(3_600_001, &[], backend).unwrap();
         assert_eq!(chunks.len(), 13);
@@ -506,10 +525,12 @@ mod tests {
         assert_eq!(windows[1].duration_ms(), 305_000);
         assert!(windows.iter().all(|w| w.duration_ms() <= 307_500));
         assert_eq!(windows.last().unwrap().end_ms, 3_600_001);
-        assert!(
-            validate_chunk_plan_for_backend(3_600_001, &chunks, TranscriptionBackend::Whistle)
-                .is_err()
-        );
+        assert!(validate_chunk_plan_for_backend(
+            3_600_001,
+            &chunks,
+            TranscriptionBackend::Parakeet
+        )
+        .is_err());
         let parts = windows
             .into_iter()
             .enumerate()
@@ -532,17 +553,17 @@ mod tests {
     fn joint_timing_recovers_a_word_that_both_independent_owners_would_discard() {
         let w = windows();
         let merged = merge_contextual_word_transcripts(
-            50_000,
+            40_000,
             &[
-                (w[0], vec![word(24_900, 25_300, "Lighthouse")]),
+                (w[0], vec![word(19_900, 20_300, "Lighthouse")]),
                 (w[1], vec![word(2_350, 2_550, "Lighthouse.")]),
             ],
-            TranscriptionBackend::Whistle,
+            TranscriptionBackend::Parakeet,
         )
         .unwrap();
         assert_eq!(text(&merged), "Lighthouse.");
-        assert_eq!(merged.segments[0].start_ms, 24_875);
-        assert_eq!(merged.segments[0].end_ms, 25_175);
+        assert_eq!(merged.segments[0].start_ms, 19_875);
+        assert_eq!(merged.segments[0].end_ms, 20_175);
     }
     #[test]
     fn uncertain_edge_timing_requires_neighbor_anchors_and_uses_an_interior_report() {
@@ -598,18 +619,18 @@ mod tests {
     fn intentional_repetition_is_matched_one_to_one_in_time() {
         let w = windows();
         let merged = merge_contextual_word_transcripts(
-            50_000,
+            40_000,
             &[
                 (
                     w[0],
-                    vec![word(24_400, 24_700, "very"), word(25_100, 25_500, "very")],
+                    vec![word(19_400, 19_700, "very"), word(20_100, 20_500, "very")],
                 ),
                 (
                     w[1],
                     vec![word(1_925, 2_225, "very"), word(2_625, 3_025, "very")],
                 ),
             ],
-            TranscriptionBackend::Whistle,
+            TranscriptionBackend::Parakeet,
         )
         .unwrap();
         assert_eq!(text(&merged), "very very");
@@ -618,11 +639,11 @@ mod tests {
     fn equal_words_at_separate_times_and_partial_halo_words_are_not_conflated() {
         let w = windows();
         let merged = merge_contextual_word_transcripts(
-            50_000,
+            40_000,
             &[
                 (
                     w[0],
-                    vec![word(24_000, 24_200, "again"), word(26_400, 26_600, "ligh")],
+                    vec![word(19_000, 19_200, "again"), word(21_400, 21_600, "ligh")],
                 ),
                 (
                     w[1],
@@ -632,7 +653,7 @@ mod tests {
                     ],
                 ),
             ],
-            TranscriptionBackend::Whistle,
+            TranscriptionBackend::Parakeet,
         )
         .unwrap();
         assert_eq!(text(&merged), "again again lighthouse");
@@ -647,7 +668,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let windows =
-            contextual_transcription_windows(2_000, &chunks, TranscriptionBackend::Whistle)
+            contextual_transcription_windows(2_000, &chunks, TranscriptionBackend::Parakeet)
                 .unwrap();
         let parts = windows
             .into_iter()
@@ -655,7 +676,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             text(
-                &merge_contextual_word_transcripts(2_000, &parts, TranscriptionBackend::Whistle)
+                &merge_contextual_word_transcripts(2_000, &parts, TranscriptionBackend::Parakeet)
                     .unwrap()
             ),
             "Hello."
@@ -665,23 +686,23 @@ mod tests {
     fn silence_bad_times_and_unbounded_boundary_matching_fail_explicitly() {
         let w = windows();
         assert!(merge_contextual_word_transcripts(
-            50_000,
+            40_000,
             &[(w[0], vec![]), (w[1], vec![])],
-            TranscriptionBackend::Whistle
+            TranscriptionBackend::Parakeet
         )
         .is_err());
         assert!(merge_contextual_word_transcripts(
-            50_000,
+            40_000,
             &[(w[0], vec![word(100, 99, "bad")]), (w[1], vec![])],
-            TranscriptionBackend::Whistle
+            TranscriptionBackend::Parakeet
         )
         .is_err());
-        let many = vec![word(24_000, 24_100, "repeat"); 257];
+        let many = vec![word(19_000, 19_100, "repeat"); 257];
         let many_right = vec![word(1_500, 1_600, "repeat"); 257];
         assert!(merge_contextual_word_transcripts(
-            50_000,
+            40_000,
             &[(w[0], many), (w[1], many_right)],
-            TranscriptionBackend::Whistle
+            TranscriptionBackend::Parakeet
         )
         .unwrap_err()
         .contains("Too many"));

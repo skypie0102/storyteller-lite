@@ -8,7 +8,7 @@ use uuid::Uuid;
 pub type JobId = Uuid;
 
 pub const MIN_TRANSCRIPTION_WORKERS: usize = 1;
-// Application safety ceiling for manual parallelism, not a Whistle model limit.
+// Application safety ceiling for manual parallelism, not a Parakeet model limit.
 pub const MAX_TRANSCRIPTION_WORKERS: usize = 16;
 
 #[derive(
@@ -17,14 +17,16 @@ pub const MAX_TRANSCRIPTION_WORKERS: usize = 16;
 #[serde(rename_all = "snake_case")]
 pub enum TranscriptionBackend {
     #[default]
-    Whistle,
+    // Recovery records saved before the Parakeet replacement still say "whistle".
+    #[serde(alias = "whistle")]
+    Parakeet,
     WhisperCuda,
 }
 
 impl TranscriptionBackend {
     pub const fn model_name(self) -> &'static str {
         match self {
-            Self::Whistle => "whistle",
+            Self::Parakeet => "parakeet-tdt-0.6b-v3-q8_0",
             Self::WhisperCuda => "large-v3-turbo-q5_0",
         }
     }
@@ -98,9 +100,9 @@ impl Default for JobSettings {
                 codec: AudioCodec::Opus,
                 bitrate: Some(AudioBitrate::Kbps64),
             },
-            language: Some(crate::WHISTLE_LANGUAGE.into()),
-            transcription_backend: TranscriptionBackend::Whistle,
-            transcription_model: "whistle".into(),
+            language: Some(crate::PARAKEET_LANGUAGE.into()),
+            transcription_backend: TranscriptionBackend::Parakeet,
+            transcription_model: "parakeet-tdt-0.6b-v3-q8_0".into(),
             audio_review_policy: AudioReviewPolicy::Smart,
             transcription_workers: MIN_TRANSCRIPTION_WORKERS,
         }
@@ -191,9 +193,9 @@ impl Job {
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"))
-            .unwrap_or(crate::WHISTLE_LANGUAGE);
-        crate::validate_whistle_language(language)?;
-        settings.language = Some(crate::WHISTLE_LANGUAGE.into());
+            .unwrap_or(crate::PARAKEET_LANGUAGE);
+        crate::validate_parakeet_language(language)?;
+        settings.language = Some(crate::PARAKEET_LANGUAGE.into());
         if !(MIN_TRANSCRIPTION_WORKERS..=MAX_TRANSCRIPTION_WORKERS)
             .contains(&settings.transcription_workers)
         {
@@ -370,12 +372,12 @@ mod tests {
         ResumeContext {
             epub_source: "epub:one".into(),
             audiobook_source: "audio:one".into(),
-            transcription_backend: "whistle:one".into(),
+            transcription_backend: "parakeet:one".into(),
             alignment_backend: "align:one".into(),
             audio_backend: "audio:one".into(),
             ocr_backend: "ocr:one".into(),
             epub_backend: "epub:one".into(),
-            effective_language: crate::WHISTLE_LANGUAGE.into(),
+            effective_language: crate::PARAKEET_LANGUAGE.into(),
             effective_transcription_model: "model:one".into(),
             settings: JobSettings::default(),
         }
@@ -418,7 +420,7 @@ mod tests {
         assert!(Job::new(
             inputs(),
             JobSettings {
-                transcription_model: "whistle".into(),
+                transcription_model: "parakeet-tdt-0.6b-v3-q8_0".into(),
                 ..settings
             }
         )

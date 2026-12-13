@@ -764,21 +764,21 @@ struct AnalyzeRuntime {
 
 impl AnalyzeRuntime {
     fn discover(job: &Job) -> Result<Self, String> {
-        storyteller_core::validate_whistle_language(
+        storyteller_core::validate_parakeet_language(
             job.settings
                 .language
                 .as_deref()
-                .unwrap_or(storyteller_core::WHISTLE_LANGUAGE),
+                .unwrap_or(storyteller_core::PARAKEET_LANGUAGE),
         )?;
         let runtime = crate::detect_runtime();
         let engine = match job.settings.transcription_backend {
-            storyteller_core::TranscriptionBackend::Whistle => {
-                crate::TranscriptionEngine::Whistle {
-                    executable: runtime.whistle_cli.ok_or(
-                        "Whistle engine is missing. Open Settings and download dependencies.",
+            storyteller_core::TranscriptionBackend::Parakeet => {
+                crate::TranscriptionEngine::Parakeet {
+                    executable: runtime.parakeet_cli.ok_or(
+                        "Parakeet engine is missing. Open Settings and download dependencies.",
                     )?,
-                    model: runtime.whistle_model.ok_or(
-                        "Whistle model is missing. Open Settings and download dependencies.",
+                    model: runtime.parakeet_model.ok_or(
+                        "Parakeet model is missing. Open Settings and download dependencies.",
                     )?,
                 }
             }
@@ -798,7 +798,7 @@ impl AnalyzeRuntime {
                 .ok_or("FFmpeg is missing. Open Settings and download dependencies.")?,
             engine,
             model_name: match job.settings.transcription_backend {
-                storyteller_core::TranscriptionBackend::Whistle => "Whistle",
+                storyteller_core::TranscriptionBackend::Parakeet => "Parakeet Q8",
                 storyteller_core::TranscriptionBackend::WhisperCuda => "Turbo Q5",
             }
             .into(),
@@ -807,11 +807,11 @@ impl AnalyzeRuntime {
 }
 
 pub fn spawn_job_worker(job: Job) -> Result<PipelineWorkerHandle, String> {
-    storyteller_core::validate_whistle_language(
+    storyteller_core::validate_parakeet_language(
         job.settings
             .language
             .as_deref()
-            .unwrap_or(storyteller_core::WHISTLE_LANGUAGE),
+            .unwrap_or(storyteller_core::PARAKEET_LANGUAGE),
     )?;
     let logical_cpu_threads = std::thread::available_parallelism()
         .map(|threads| threads.get())
@@ -840,7 +840,7 @@ pub fn job_workspace(job: &Job) -> JobWorkspace {
 }
 
 fn pipeline_environment(job: &Job) -> PipelineEnvironment {
-    let whistle_cli = resolve_executable("STORYTELLER_WHISTLE", "needle");
+    let parakeet_cli = resolve_executable("STORYTELLER_PARAKEET", "parakeet-cli");
     let ffmpeg = resolve_executable("STORYTELLER_FFMPEG", "ffmpeg");
     let tesseract = resolve_optional_executable("STORYTELLER_TESSERACT", "tesseract");
     let model_name = job.settings.transcription_model.trim();
@@ -856,8 +856,8 @@ fn pipeline_environment(job: &Job) -> PipelineEnvironment {
             crate::whisper_runtime::WHISPER_MODEL_SHA256
         )
     } else {
-        match resolve_whistle_model() {
-            Ok(path) => content_identity("whistle-model", &path),
+        match resolve_parakeet_model() {
+            Ok(path) => content_identity("parakeet-model", &path),
             Err(_) => format!("requested:{model_name}"),
         }
     };
@@ -866,13 +866,13 @@ fn pipeline_environment(job: &Job) -> PipelineEnvironment {
         AudioCodec::Opus | AudioCodec::Aac => file_identity("ffmpeg", &ffmpeg),
     };
     let ffmpeg_identity = file_identity("ffmpeg-analyze", &ffmpeg);
-    let whistle_identity = content_identity("whistle-cli", &whistle_cli);
+    let parakeet_identity = content_identity("parakeet-cli", &parakeet_cli);
     let transcription_backend = if job.settings.transcription_backend
-        == storyteller_core::TranscriptionBackend::Whistle
+        == storyteller_core::TranscriptionBackend::Parakeet
     {
-        format!("storyteller:chunked-whistle-v3-english-context-words|{ffmpeg_identity}|{whistle_identity}")
+        format!("storyteller:chunked-parakeet-v1-english-context-words|{ffmpeg_identity}|{parakeet_identity}")
     } else {
-        // The exact bundle and model are verified before Analyze. Never reuse Whistle output.
+        // The exact bundle and model are verified before Analyze. Never reuse Parakeet output.
         format!(
             "storyteller:chunked-whisper-cuda-v2-english-context-words|{ffmpeg_identity}|{}|{}",
             crate::whisper_runtime::WHISPER_RELEASE,
@@ -893,7 +893,7 @@ fn pipeline_environment(job: &Job) -> PipelineEnvironment {
         audio_backend,
         ocr_backend,
         epub_backend: "storyteller:epub-media-overlay-v2-supplemental-edge".into(),
-        effective_language: storyteller_core::WHISTLE_LANGUAGE.into(),
+        effective_language: storyteller_core::PARAKEET_LANGUAGE.into(),
         effective_transcription_model,
     }
 }
@@ -1036,10 +1036,10 @@ fn resolve_optional_executable(environment_variable: &str, base_name: &str) -> O
     None
 }
 
-fn resolve_whistle_model() -> Result<PathBuf, String> {
+fn resolve_parakeet_model() -> Result<PathBuf, String> {
     crate::detect_runtime()
-        .whistle_model
-        .ok_or_else(|| "Whistle model is unavailable.".into())
+        .parakeet_model
+        .ok_or_else(|| "Parakeet model is unavailable.".into())
 }
 
 fn content_identity(label: &str, path: &Path) -> String {

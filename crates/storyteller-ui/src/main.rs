@@ -428,7 +428,7 @@ pub(crate) fn selected_transcription_backend(
     selection: i32,
 ) -> Result<TranscriptionBackend, String> {
     match selection {
-        0 => Ok(TranscriptionBackend::Whistle),
+        0 => Ok(TranscriptionBackend::Parakeet),
         1 => Ok(TranscriptionBackend::WhisperCuda),
         _ => Err("Choose a supported transcription engine in Settings.".into()),
     }
@@ -539,7 +539,7 @@ fn build_queue_rows(queue: &JobQueue) -> Vec<QueueRow> {
             detail: format!(
                 "{} · {} worker{}",
                 match job.settings.transcription_backend {
-                    TranscriptionBackend::Whistle => "Whistle · CPU",
+                    TranscriptionBackend::Parakeet => "Parakeet · CPU",
                     TranscriptionBackend::WhisperCuda => "Whisper Turbo · NVIDIA GPU",
                 },
                 job.settings.transcription_workers,
@@ -833,8 +833,8 @@ mod tests {
             speed_factor: Some(22.4),
             eta_seconds: Some(410),
             match_percent: Some(98.4),
-            backend: Some("Whistle / native CPU".into()),
-            model: Some("Whistle".into()),
+            backend: Some("Parakeet TDT / native CPU".into()),
+            model: Some("Parakeet Q8".into()),
         });
 
         assert_eq!(
@@ -847,7 +847,7 @@ mod tests {
         );
         assert_eq!(
             active_metrics(&job),
-            "Backend Whistle / native CPU  •  Model Whistle  •  Match 98.4%"
+            "Backend Parakeet TDT / native CPU  •  Model Parakeet Q8  •  Match 98.4%"
         );
     }
 

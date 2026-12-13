@@ -197,7 +197,7 @@ impl ApplicationController {
             ApplicationCommand::ScanRuntime => return self.start_runtime_task(None),
             ApplicationCommand::InstallMissingRuntime => {
                 return self
-                    .start_runtime_task(Some(storyteller_core::TranscriptionBackend::Whistle))
+                    .start_runtime_task(Some(storyteller_core::TranscriptionBackend::Parakeet))
             }
             ApplicationCommand::InstallWhisperRuntime => {
                 return self
@@ -527,7 +527,7 @@ impl ApplicationController {
                         let _ = sender.send(RuntimeEvent::Progress(message));
                     };
                     match backend {
-                        storyteller_core::TranscriptionBackend::Whistle => {
+                        storyteller_core::TranscriptionBackend::Parakeet => {
                             crate::install_missing_dependencies(&status, progress)
                         }
                         storyteller_core::TranscriptionBackend::WhisperCuda => {
@@ -628,11 +628,11 @@ impl Drop for ApplicationController {
 }
 
 fn launch_job(job: Job) -> Result<PipelineWorkerHandle, String> {
-    storyteller_core::validate_whistle_language(
+    storyteller_core::validate_parakeet_language(
         job.settings
             .language
             .as_deref()
-            .unwrap_or(storyteller_core::WHISTLE_LANGUAGE),
+            .unwrap_or(storyteller_core::PARAKEET_LANGUAGE),
     )?;
     crate::configure_runtime_environment();
     crate::spawn_job_worker(job)
