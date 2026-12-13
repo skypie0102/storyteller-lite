@@ -142,7 +142,12 @@ impl LitePipelineBackend {
                     metrics.backend = Some(backend);
                 }
                 context.set_metrics(metrics.clone(), 0);
-                let activity = if let Some(input) = progress.input_progress {
+                let activity = if let Some(planning) = progress.planning {
+                    format!(
+                        "Refining cut points · {} of {} checked",
+                        planning.checked, planning.total
+                    )
+                } else if let Some(input) = progress.input_progress {
                     if input.percent < 100 {
                         format!(
                             "Transcribing audio · part {} of {} ({}%)",

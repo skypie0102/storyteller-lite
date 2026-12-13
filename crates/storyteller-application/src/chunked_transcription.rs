@@ -33,6 +33,12 @@ pub struct ChunkedTranscriptionSummary {
     pub effective_workers: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanningProgress {
+    pub checked: usize,
+    pub total: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkedTranscriptionProgress {
     pub completed_chunks: usize,
@@ -41,6 +47,9 @@ pub struct ChunkedTranscriptionProgress {
     pub backend: Option<String>,
     /// Live per-input work, even when the overall integer percent is unchanged.
     pub input_progress: Option<WhisperNativeProgress>,
+    /// Pre-decode cut-point refinement keeps the stage live before any owned
+    /// audio is decoded.
+    pub planning: Option<PlanningProgress>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,6 +136,7 @@ pub fn transcribe_audiobook_in_chunks(
         &metadata.chapter_boundaries_ms,
         backend,
     )?;
+    let total_chunks = chunks.len();
     refine_synthetic_boundaries(
         source,
         &config.ffmpeg,
@@ -135,6 +145,16 @@ pub fn transcribe_audiobook_in_chunks(
         &mut chunks,
         backend,
         cancellation,
+        &mut |checked, total| {
+            observer(ChunkedTranscriptionProgress {
+                completed_chunks: 0,
+                total_chunks,
+                percent: 0,
+                backend: Some(config.engine.label().into()),
+                input_progress: None,
+                planning: Some(PlanningProgress { checked, total }),
+            })
+        },
     )?;
     validate_chunk_plan_for_backend(metadata.duration_ms, &chunks, backend)?;
     let windows = contextual_transcription_windows(metadata.duration_ms, &chunks, backend)?;
@@ -314,6 +334,23 @@ fn collect_worker_results(
     let mut first_error = None::<String>;
     let mut last_progress = None;
 
+    if !windows.is_empty() {
+        // Announce the transcription phase at once; the first chunk can take
+        // much longer to decode than a readable "0 parts" activity change.
+        let started = ChunkedTranscriptionProgress {
+            completed_chunks: 0,
+            total_chunks: windows.len(),
+            percent: 0,
+            backend: Some(backend.into()),
+            input_progress: None,
+            planning: None,
+        };
+        if let Err(error) = observer(started) {
+            worker_cancellation.request();
+            return Err(error);
+        }
+    }
+
     while completed < windows.len() && first_error.is_none() {
         if cancellation.is_requested() {
             worker_cancellation.request();
@@ -463,6 +500,7 @@ impl<'a> OwnedAudioProgress<'a> {
             } else {
                 self.latest_native_progress
             },
+            planning: None,
         })
     }
 }
@@ -744,6 +782,15 @@ fn probe_audio_metadata(
     })
 }
 
+/// Boundaries that need a silence search: every synthetic end except the
+/// book's final end, skipping boundaries that are already chapter ends.
+fn synthetic_search_targets(boundaries: &[u64], chapters: &HashSet<u64>) -> Vec<usize> {
+    (0..boundaries.len().saturating_sub(1))
+        .filter(|index| !chapters.contains(&boundaries[*index]))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn refine_synthetic_boundaries(
     source: &Path,
     ffmpeg: &Path,
@@ -752,6 +799,7 @@ fn refine_synthetic_boundaries(
     chunks: &mut [TranscriptionChunk],
     backend: TranscriptionBackend,
     cancellation: &CancellationToken,
+    on_checked: &mut dyn FnMut(usize, usize) -> Result<(), String>,
 ) -> Result<(), String> {
     let max_owned_ms = TranscriptionChunkPolicy::for_backend(backend).max_owned_ms;
     let chapters = chapter_boundaries_ms
@@ -762,11 +810,10 @@ fn refine_synthetic_boundaries(
         return Ok(());
     }
     let mut boundaries = chunks.iter().map(|chunk| chunk.end_ms).collect::<Vec<_>>();
-    for index in 0..boundaries.len() - 1 {
+    let targets = synthetic_search_targets(&boundaries, &chapters);
+    let total = targets.len();
+    for (checked, index) in targets.into_iter().enumerate() {
         let target = boundaries[index];
-        if chapters.contains(&target) {
-            continue;
-        }
         if let Some(refined) =
             find_nearby_silence_cut(source, ffmpeg, target, duration_ms, cancellation)?
         {
@@ -780,6 +827,7 @@ fn refine_synthetic_boundaries(
                 boundaries[index] = refined;
             }
         }
+        on_checked(checked + 1, total)?;
     }
 
     let mut start_ms = 0u64;
@@ -1180,6 +1228,57 @@ mod tests {
             })
         );
         assert!(meter.update(0, 100, true).unwrap().input_progress.is_none());
+    }
+
+    #[test]
+    fn synthetic_search_targets_skip_chapters_and_the_book_end() {
+        let boundaries = [100, 200, 300, 400];
+        let chapters = HashSet::from([200]);
+        assert_eq!(synthetic_search_targets(&boundaries, &chapters), vec![0, 2]);
+    }
+
+    #[test]
+    fn workers_announce_zero_progress_before_any_chunk_completes() {
+        let chunks = vec![
+            TranscriptionChunk {
+                index: 0,
+                start_ms: 0,
+                end_ms: 20_000,
+            },
+            TranscriptionChunk {
+                index: 1,
+                start_ms: 20_000,
+                end_ms: 40_000,
+            },
+        ];
+        let windows =
+            contextual_transcription_windows(40_000, &chunks, TranscriptionBackend::Parakeet)
+                .unwrap();
+        // A bare `_` drops the sender immediately; `_sender` would live to the
+        // end of the scope and the collect loop would wait forever.
+        let (_, receiver) = mpsc::channel();
+        let mut seen = Vec::new();
+        let error = collect_worker_results(
+            &windows,
+            &receiver,
+            "Parakeet TDT / native CPU",
+            &CancellationToken::default(),
+            &CancellationToken::default(),
+            &mut |progress| {
+                seen.push(progress);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].percent, 0);
+        assert_eq!(seen[0].completed_chunks, 0);
+        assert_eq!(seen[0].total_chunks, windows.len());
+        assert_eq!(
+            seen[0].backend.as_deref(),
+            Some("Parakeet TDT / native CPU")
+        );
+        assert!(error.contains("stopped before all chunks completed"));
     }
 
     #[test]
