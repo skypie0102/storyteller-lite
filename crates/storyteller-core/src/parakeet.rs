@@ -128,9 +128,6 @@ pub fn parse_parakeet_words(section: &str, duration_ms: u64) -> Result<Vec<Timed
         if token.start_ms > duration_ms + TOKEN_UNIT_MS || token.end_ms < token.start_ms {
             return Err("Parakeet token timing falls outside the audio clip.".into());
         }
-        if token.text.trim().is_empty() {
-            return Err("Parakeet returned a token without text.".into());
-        }
         match token.word_start {
             true => words.push((token.start_ms, token.end_ms, token.text.clone())),
             false => match words.last_mut() {
@@ -142,6 +139,10 @@ pub fn parse_parakeet_words(section: &str, duration_ms: u64) -> Result<Vec<Timed
             },
         }
     }
+    // A lone ▁ word-start token (vocab id 7863) opens an empty word that the
+    // following fragments fill — digit runs like "12:30" tokenize this way.
+    // A word that stays empty carries no text and must not become a TimedWord.
+    words.retain(|(_, _, text)| !text.trim().is_empty());
 
     let mut previous_start = 0u64;
     let mut timed = Vec::with_capacity(words.len());
@@ -231,6 +232,64 @@ mod tests {
             r#"  [26] id= 7883 frame= 46 dur_idx= 1 dur_val= 1 p=0.9947 plog=-0.0054 t0= 368 t1= 368 word_start=false "." "#,
         ]
         .join("\n")
+    }
+
+    // Captured from parakeet-cli (whisper.cpp b5130) decoding an 8.29 s clip.
+    // Token 18 is a lone ▁ word-start token; fragments fill it into "12:30".
+    fn numeric_section() -> String {
+        [
+            r"Processing file: C:\audio\tts.wav",
+            r"read_audio_data: reading audio data from 'C:\audio\tts.wav' ...",
+            r"Segments (1):",
+            r#"Segment 0: [0 -> 829] "He said, the lighthouse is gone, and left. It was 12:30 p.m., really? ABC""#,
+            r"Tokens [34]:",
+            r#"  [ 0] id= 1876 frame=  0 dur_idx= 4 dur_val= 4 p=0.9986 plog=-0.0014 t0=   0 t1=  32 word_start=true "▁He""#,
+            r#"  [ 1] id= 5635 frame=  4 dur_idx= 4 dur_val= 4 p=1.0000 plog=-0.0000 t0=  32 t1=  64 word_start=true "▁said""#,
+            r#"  [ 2] id= 7877 frame=  8 dur_idx= 3 dur_val= 3 p=0.9374 plog=-0.0647 t0=  64 t1=  64 word_start=false ",""#,
+            r#"  [ 3] id=  506 frame= 11 dur_idx= 3 dur_val= 3 p=0.5724 plog=-0.5580 t0=  88 t1= 112 word_start=true "▁the""#,
+            r#"  [ 4] id= 3036 frame= 14 dur_idx= 2 dur_val= 2 p=0.9959 plog=-0.0041 t0= 112 t1= 128 word_start=true "▁lig""#,
+            r#"  [ 5] id=  988 frame= 16 dur_idx= 2 dur_val= 2 p=1.0000 plog=-0.0000 t0= 128 t1= 144 word_start=false "ht""#,
+            r#"  [ 6] id=  539 frame= 18 dur_idx= 2 dur_val= 2 p=0.9999 plog=-0.0001 t0= 144 t1= 160 word_start=false "ho""#,
+            r#"  [ 7] id= 1163 frame= 20 dur_idx= 2 dur_val= 2 p=1.0000 plog=-0.0000 t0= 160 t1= 176 word_start=false "use""#,
+            r#"  [ 8] id=  508 frame= 22 dur_idx= 3 dur_val= 3 p=1.0000 plog=-0.0000 t0= 176 t1= 200 word_start=true "▁is""#,
+            r#"  [ 9] id=  317 frame= 25 dur_idx= 2 dur_val= 2 p=1.0000 plog=-0.0000 t0= 200 t1= 216 word_start=true "▁g""#,
+            r#"  [10] id= 1116 frame= 27 dur_idx= 2 dur_val= 2 p=1.0000 plog=-0.0000 t0= 216 t1= 232 word_start=false "one""#,
+            r#"  [11] id= 7877 frame= 29 dur_idx= 4 dur_val= 4 p=0.9126 plog=-0.0915 t0= 232 t1= 232 word_start=false ",""#,
+            r#"  [12] id=  575 frame= 33 dur_idx= 4 dur_val= 4 p=0.9981 plog=-0.0020 t0= 264 t1= 296 word_start=true "▁and""#,
+            r#"  [13] id=  481 frame= 37 dur_idx= 4 dur_val= 4 p=1.0000 plog=-0.0000 t0= 296 t1= 328 word_start=true "▁le""#,
+            r#"  [14] id= 1106 frame= 41 dur_idx= 3 dur_val= 3 p=1.0000 plog=0.0000 t0= 328 t1= 352 word_start=false "ft""#,
+            r#"  [15] id= 7883 frame= 44 dur_idx= 4 dur_val= 4 p=0.9966 plog=-0.0034 t0= 352 t1= 352 word_start=false "." "#,
+            r#"  [16] id= 2336 frame= 48 dur_idx= 3 dur_val= 3 p=0.9968 plog=-0.0032 t0= 384 t1= 408 word_start=true "▁It""#,
+            r#"  [17] id=  924 frame= 51 dur_idx= 3 dur_val= 3 p=0.9999 plog=-0.0001 t0= 408 t1= 432 word_start=true "▁was""#,
+            r#"  [18] id= 7863 frame= 54 dur_idx= 1 dur_val= 1 p=0.9837 plog=-0.0164 t0= 432 t1= 440 word_start=true "▁""#,
+            r#"  [19] id=  235 frame= 55 dur_idx= 2 dur_val= 2 p=0.9999 plog=-0.0001 t0= 440 t1= 456 word_start=false "1""#,
+            r#"  [20] id=  236 frame= 57 dur_idx= 2 dur_val= 2 p=1.0000 plog=-0.0000 t0= 456 t1= 472 word_start=false "2""#,
+            r#"  [21] id= 8033 frame= 59 dur_idx= 1 dur_val= 1 p=0.8607 plog=-0.1500 t0= 472 t1= 472 word_start=false ":""#,
+            r#"  [22] id=  237 frame= 60 dur_idx= 2 dur_val= 2 p=0.9996 plog=-0.0004 t0= 480 t1= 496 word_start=false "3""#,
+            r#"  [23] id=  234 frame= 62 dur_idx= 1 dur_val= 1 p=0.7144 plog=-0.3363 t0= 496 t1= 504 word_start=false "0""#,
+            r#"  [24] id=  278 frame= 65 dur_idx= 2 dur_val= 2 p=0.7979 plog=-0.2258 t0= 520 t1= 536 word_start=true "▁p""#,
+            r#"  [25] id= 7883 frame= 67 dur_idx= 2 dur_val= 2 p=0.4313 plog=-0.8409 t0= 536 t1= 536 word_start=false "." "#,
+            r#"  [26] id= 7875 frame= 69 dur_idx= 1 dur_val= 1 p=1.0000 plog=-0.0000 t0= 552 t1= 560 word_start=false "m""#,
+            r#"  [27] id= 7883 frame= 70 dur_idx= 1 dur_val= 1 p=0.9562 plog=-0.0448 t0= 560 t1= 560 word_start=false "." "#,
+            r#"  [28] id= 7877 frame= 71 dur_idx= 2 dur_val= 2 p=0.5333 plog=-0.6287 t0= 560 t1= 560 word_start=false ",""#,
+            r#"  [29] id= 5600 frame= 73 dur_idx= 4 dur_val= 4 p=0.9981 plog=-0.0019 t0= 584 t1= 616 word_start=true "▁really""#,
+            r#"  [30] id= 7956 frame= 80 dur_idx= 4 dur_val= 4 p=0.8991 plog=-0.1064 t0= 616 t1= 616 word_start=false "?" "#,
+            r#"  [31] id=  346 frame= 84 dur_idx= 2 dur_val= 2 p=0.9683 plog=-0.0322 t0= 672 t1= 688 word_start=true "▁A""#,
+            r#"  [32] id= 7963 frame= 88 dur_idx= 2 dur_val= 2 p=0.8663 plog=-0.1435 t0= 704 t1= 720 word_start=false "B""#,
+            r#"  [33] id= 7960 frame= 92 dur_idx= 3 dur_val= 3 p=0.9951 plog=-0.0049 t0= 736 t1= 760 word_start=false "C""#,
+        ]
+        .join("\n")
+    }
+
+    #[test]
+    fn lone_boundary_token_starts_a_word_that_fragments_fill() {
+        let words = parse_parakeet_words(&numeric_section(), 8_300).unwrap();
+        assert_eq!(words.len(), 14);
+        let numeric = words
+            .iter()
+            .find(|word| word.text == "12:30")
+            .expect("digit run");
+        assert_eq!((numeric.start_ms, numeric.end_ms), (4320, 5040));
     }
 
     #[test]
