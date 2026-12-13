@@ -130,15 +130,15 @@ jobs:
           Run StoryTeller-Lite.exe directly. This release is portable;
           it does not install an auto-updater or write mutable runtimes beside the EXE.
 
-          User-initiated verified FFmpeg, Whistle engine, and model downloads are stored
+          User-initiated verified FFmpeg, Parakeet engine, and model downloads are stored
           under %LOCALAPPDATA%\Storyteller OneClick Lite\tools and \models.
 
-          Open Settings and choose Download missing. Whistle runs locally on CPU.
+          Open Settings and choose Download missing. Parakeet runs locally on CPU.
           This app supports English transcription only.
 
           To use an NVIDIA GPU, explicitly choose Whisper Turbo in Settings and
           Download Whisper tools. Setup checks the GPU and free VRAM. Its optional
-          engine/model download is about 847 MB; allow 3 GB free disk space.
+          engine, cuBLAS and model downloads total about 1.3 GB; allow 3 GB free disk space.
           Whisper runs one GPU worker and rejects CPU fallback.
 
           Dark is the default; Settings > Appearance > Theme also offers Light.
@@ -230,7 +230,7 @@ jobs:
 
           ### Included
           - Queue-first seven-stage EPUB audiobook pipeline.
-          - English-only native Whistle transcription with automatic CPU/RAM recommendations and 1–16 bounded workers.
+          - English-only native Parakeet transcription with automatic CPU/RAM recommendations and 1–16 bounded workers.
           - Optional Whisper Turbo Q5 NVIDIA CUDA transcription, longer bounded inputs, model reuse and live per-part progress.
           - Overlapping audio context and native word reconciliation at input boundaries.
           - Rebuilt New book, Queue and Settings UI; Dark by default with a saved Light option.
@@ -238,7 +238,7 @@ jobs:
           - Introduction/Credits preservation and Graphic Readout Media Overlays.
           - Independent EPUB validation plus externally validated representative EPUB fixtures.
           - Paused relaunch recovery with validated checkpoint reuse.
-          - Per-user, verified FFmpeg/Whistle/model acquisition.
+          - Per-user, verified FFmpeg/engine/model acquisition.
           - Provenance-bearing portable Windows package.
 
           ### Before running
